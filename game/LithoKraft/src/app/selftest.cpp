@@ -1832,6 +1832,13 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       }
       check(meshOk, "trace_bake_cpu: the fixture wire meshes the software bake for its strength (value bit 128, straight + end, red + blue) at 0/1/16/33/64");
       check(ok && covered && distinct, "trace_bake_cpu: software frames at 0/1/16/33/64 draw the wire and differ per strength (GOLDEN trace_bake_sw_sNN)");
+      // Pinned 2026-11-16 from gate iT64 (c3dd716). Update deliberately, with the cause, if the bake
+      // art, the fixture, the camera or the software shading of baked strips changes.
+      static const uint64_t kSwGolden[] = {0xdf7a8677f73187bdull, 0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull,
+                                           0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
+      bool swPinned = swH.size() == 5;
+      for (size_t i = 0; swPinned && i < 5; ++i) swPinned = swH[i] == kSwGolden[i];
+      check(ok && swPinned, "trace_bake_cpu: software frames match the pinned goldens (trace_bake_sw_s00/01/16/33/64)");
       // (b) the 128 px GL/VK set through the same resource path.
       std::vector<std::filesystem::path> d128 = packDirs;
       if (!d128.empty()) d128.back() = std::filesystem::path(d128.back()).parent_path() / "pack_128";
@@ -1858,6 +1865,11 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         std::printf("    GOLDEN trace_bake_gl_s%02d=%016llx\n", s, (unsigned long long)h);
       }
       check(ok128 && glDistinct, "trace_bake_cpu: pack_128 loads all 780 GL/VK bakes (128 px, < 2048 layers); the fixture picks the ring bake per strength (GOLDEN trace_bake_gl_sNN)");
+      static const uint64_t kGlGolden[] = {0xd04753454acedf4aull, 0xdb8a49276061682bull, 0x5877548820cc4e8eull,
+                                           0xc9692c87964bd3a2ull, 0x2effd3b025f2a8c8ull};  // pinned from iT64, as above
+      bool glPinned = glH.size() == 5;
+      for (size_t i = 0; glPinned && i < 5; ++i) glPinned = glH[i] == kGlGolden[i];
+      check(ok128 && glPinned, "trace_bake_cpu: GL/VK bake texels match the pinned goldens (trace_bake_gl_s00/01/16/33/64)");
     }
     {  // 2026-10-16 (JD): Alpha build counter - fields 0..63, carry left on 64.
       using V = std::array<int, 4>;
