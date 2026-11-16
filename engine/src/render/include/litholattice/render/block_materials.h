@@ -32,6 +32,9 @@ struct MaterialBindings {
   std::array<int, 2> stripPalette{}, stripRing{};           ///< kShadeStripTint0 / 1: palette row, ring mask layer
   std::array<int, 3> tierPalette{}, tierMask{}, tierRim{};  ///< kShadePalette16 / 32 / 64: palette row, masks
   int pipMask = 0, cellMask = 0, debugDigits = 0; std::array<int, 2> stripDot{};  /* dot masks; DEBUG digit tile */
+  /// 2026-11-16 (JD 3:07 PM, Trace on-wire readout, baked): a baked strip face (value bit 128) draws
+  /// GL/VK layer L; the software renderer draws L + this offset (the no-ring software bake). 0 = none.
+  int stripBakedSwOffset = 0;
   std::array<int, 4> leafGlow{};  ///< 2026-10-16: kShadeLeaf glow mask layer per slot (value-1)
   static constexpr size_t kTintSlots = 32;
   /// 2026-11-04 (CloudAtlas components-v2: 90+ tint masks): slot 31 is the "adjacent" slot - the mask
