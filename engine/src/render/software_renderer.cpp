@@ -1592,20 +1592,24 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
           // Cortana 2026-10-15 1350: alpha cutout (0.5) + Trace power tint.
           uint32_t texel = 0xFFFFFFFFu;
           const bool strip = tlQuadMode == kShadeStripTint0 || tlQuadMode == kShadeStripTint1;
+          // 2026-11-16 (JD 3:07 PM): baked Trace (value bit 128) = the no-ring software bake, already r3-tinted
+          // with its 0-64 number; no traceTint on top. Strength = value & 127.
+          const bool baked = strip && (tlQuadValue & 128) != 0;
+          if (baked) fin.varyings.layer = s0->layer + uint32_t(bakedSwOff_);
           if ((strip || tlQuadMode == kShadeCutout || tlQuadMode == kShadeLeaf) && fin.texData && fin.varyings.layer < fin.texLayers) {
             const uint32_t tx = uint32_t(swTile(fin.varyings.u) * fin.texScale) & fin.texMask, ty = uint32_t(swTile(fin.varyings.v) * fin.texScale) & fin.texMask;  // Cortana 2026-10-15 1705: swTile
             texel = fin.texData[fin.varyings.layer * fin.texArea + swTexelIndex(fin, tx, ty)];
             if ((texel >> 24) < 128u) continue;  // discard: no colour, no depth write
           }
           uint32_t color = shader(fin);
-          if (strip) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
+          if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
           else if (tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) color = lampShade(fin, color);
           else if (tlQuadMode == kShadeLeaf && twinkleMode_ > 0 && tlQuadValue > 0) color = leafTwinkle(fin, color);
           else if (tlQuadMode == kShadeTraceTint) color = traceTintShade(fin, color);
           else if (tlQuadMode == kShadeCells) color = memorShade(fin, color);  // 2026-10-31 Memor seg7
           // Cortana 2026-10-16 (render.shimmer): lithography shimmer on POWERED Trace - a slow
           // diagonal brightness wave on the render clock (LL_RENDER_TIME pins it). Render-only.
-          if (shimmerOn_ && tlQuadValue > 0 && (strip || (tlQuadMode == kShadeTraceTint && ((tlQuadValue & 0x80) || (llP2PerfOff() & 8))))) {  // 1520: powered only
+          if (shimmerOn_ && (baked ? (tlQuadValue & 127) : tlQuadValue) > 0 && (strip || (tlQuadMode == kShadeTraceTint && ((tlQuadValue & 0x80) || (llP2PerfOff() & 8))))) {  // 1520: powered only
             const float ph = shimmerTime_ * 2.4f + (fin.varyings.wx + fin.varyings.wz + meshOriginX_ + meshOriginZ_) * 1.7f;
             const float k = 1.0f + 0.16f * std::sin(ph);
             auto sc = [k](uint32_t c) { const float o = float(c) * k; return o > 255.f ? 255u : uint32_t(o); };
@@ -2041,6 +2045,7 @@ void cSoftwareRenderer::setMaterials(const BlockMaterials& materials) {
   leafGlow_ = b.leafGlow;  // 2026-10-16 crystal twinkle
   tintMask_ = b.tintMask; stripPal_ = b.stripPalette;  // 2026-10-16 kShadeTraceTint
   memMask_ = b.cellMask;  // 2026-10-31 Memor seg7
+  bakedSwOff_ = b.stripBakedSwOffset;  // 2026-11-16 Trace on-wire bake
 }
 
 int cSoftwareRenderer::loadShaders(const ShaderLibrary& /*shaders*/) {
@@ -2238,8 +2243,8 @@ void cSoftwareRenderer::uploadChunkMesh(const ChunkMesh& mesh) {
       const PackedVertex& v = mesh.verts[q];
       float r, g, b;
       if (v.mode == kShadeEmissive) { r = 1.0f; g = 0.85f; b = 0.6f; }
-      else if (v.mode == kShadeStripTint0 && v.value > 0) { r = 1.0f; g = 0.22f; b = 0.18f; }
-      else if (v.mode == kShadeStripTint1 && v.value > 0) { r = 0.25f; g = 0.45f; b = 1.0f; }
+      else if (v.mode == kShadeStripTint0 && (v.value & 127) > 0) { r = 1.0f; g = 0.22f; b = 0.18f; }
+      else if (v.mode == kShadeStripTint1 && (v.value & 127) > 0) { r = 0.25f; g = 0.45f; b = 1.0f; }
       else if (v.mode == kShadeTraceTint && ((v.value & 0x80) || ((llP2PerfOff() & 8) && v.value > 0))) { r = 1.0f; g = 0.35f; b = 0.3f; }  // 1520: lit bit only (Via slot index made every Via an emitter)
       else continue;
       float cx = 0, cy = 0, cz = 0;

@@ -16,6 +16,7 @@
 #include <utility>
 #include "litholattice/procgen/ramp_shape.h"  // Cortana 2026-10-16: Aluminum Ramp
 
+#include <cstdio>
 #include <cstdlib>
 [[maybe_unused]] static int llP2PerfOff() { static const int v = [] { const char* e = std::getenv("LL_P2_PERF_OFF"); return e ? int(std::strtol(e, nullptr, 0)) : 0; }(); return v; }  // Cortana 2026-10-16 1520: A/B perf switch (render/display only)
 
@@ -1032,9 +1033,23 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
   // so east / west arms swap and the rotation is mirrored to keep the arms on their wires.
   const bool hanging = !reg.has(cell.neighbor(0, -1, 0), kSolid) && reg.has(cell.neighbor(0, 1, 0), kSolid);
   static constexpr int lo[3] = {0, 0, 0}, hi[3] = {16, 1, 16}, clo[3] = {0, 15, 0}, chi[3] = {16, 16, 16};
-  const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(stValue(cell.state))};
-  if (hanging) out.face(cell, 3, clo, chi, cell.materials.wirePiece(cell.id, piece), fl, (4 - rot) & 3);
-  else out.face(cell, 2, lo, hi, cell.materials.wirePiece(cell.id, piece), fl, rot);
+  // 2026-11-16 (JD 3:07 PM: "use the baked textures instead of the atlas and overlay"): the flat piece
+  // draws CloudAtlas's baked tow_<stem>_sNN layer (ring + 0-64 number, flat in the texture, no lift)
+  // and flags it with value bit 128 (strength = value & 127). Missing bake or LL_TRACE_BAKED=0: old look.
+  static const bool kBaked = [] { const char* e = std::getenv("LL_TRACE_BAKED"); return !(e && e[0] == '0'); }();
+  const int sv = std::clamp(int(stValue(cell.state)), 0, 64);
+  const FaceMaterial* baked = nullptr;
+  if (kBaked) {
+    const char* sfx = piece == WirePiece::Straight ? "" : piece == WirePiece::Corner ? "_corner" : piece == WirePiece::Cross ? "_cross"
+                    : piece == WirePiece::End ? "_end" : piece == WirePiece::T ? "_t" : "_dot";
+    char nm[48];
+    std::snprintf(nm, sizeof nm, "tow_%s_trace%s_s%02d", ch ? "blue" : "red", sfx, sv);
+    baked = cell.materials.named(nm);
+  }
+  const FaceMaterial& wm = baked ? *baked : cell.materials.wirePiece(cell.id, piece);
+  const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(baked ? (sv | 128) : stValue(cell.state))};
+  if (hanging) out.face(cell, 3, clo, chi, wm, fl, (4 - rot) & 3);
+  else out.face(cell, 2, lo, hi, wm, fl, rot);
   // 2026-10-24 CloudAtlas connector arms (placeholder, visual only): at each real component port
   // the strip climbs into the component: riser [6,0,0]-[10,3,1] at that edge (north-local, turned
   // to the port side), meeting the 2/16 slab pads at y 2..3 (full blocks: it just meets the face).

@@ -38,6 +38,20 @@ BlockMaterials BlockMaterials::build(const cBlockReg& reg, const cTextureReg& te
     for (size_t i = 1; i < all.size() && i < 65536; ++i)  // WaferBeta: was < 256 (pre CA-03 8-bit layers); 330 textures now
       if (!all[i].name.empty()) m.named_.emplace(all[i].name, FaceMaterial{uint16_t(i), {}, FaceMaterial::kNotAnimated});
     if (const FaceMaterial* d = m.named("debug_wire_digits_mask")) m.bindings_.debugDigits = d->layer;
+    // 2026-11-16 (JD 3:07 PM): Trace on-wire readout, baked option A. tow_<stem>_sNN = GL/VK bake (ring +
+    // number), tows_<stem>_sNN = software bake (number, no ring). Valid only if every tow_ has its tows_
+    // at one constant layer offset (resources.json order); otherwise software keeps the GL/VK bake.
+    if (const FaceMaterial *g = m.named("tow_red_trace_s00"), *sw = m.named("tows_red_trace_s00"); g && sw) {
+      const int off = int(sw->layer) - int(g->layer);
+      bool ok = off != 0;
+      for (const auto& [name, fm] : m.named_) {
+        if (name.rfind("tow_", 0) != 0) continue;
+        const auto it = m.named_.find("tows_" + name.substr(4));
+        if (it == m.named_.end() || int(it->second.layer) - int(fm.layer) != off) { ok = false; break; }
+      }
+      m.bindings_.stripBakedSwOffset = ok ? off : 0;
+      if (!ok && warnings) warnings->push_back("trace on-wire: software bake layers not at one offset; software shows the GL/VK bake");
+    }
     // JD Vulkan push (Cortana 2026-10-16): normal / glow maps by naming convention.
     m.fxMap_.assign(all.size(), 0);
     for (size_t i = 1; i < all.size() && i < 65536; ++i) {

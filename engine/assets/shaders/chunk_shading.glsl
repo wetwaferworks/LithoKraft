@@ -228,6 +228,13 @@ void main() {
     } else if ((vVal & 32) != 0) tint = vec3(0.545, 0.396, 0.867);  // 2026-10-31: Switch-fed purple (#8B65DD)
     // 2026-10-16 (JD, Discovered by J.D.): grey until powered - no tint when off (was the ramp's red start).
     if (on) { base = mix(base, tint, tm); emissive = 0.85 * tm; }
+  } else if ((vMode == MODE_WIRE0 || vMode == MODE_WIRE1) && (vVal & 128) != 0) {  // baked wire
+    // 2026-11-16 (JD 3:07 PM, Trace on-wire readout, baked option A): the layer is the CloudAtlas bake
+    // for this piece and strength (r3 ramp tint + 16-segment ring + the 0-64 number, no centre dots),
+    // so no tint / ring / dot / debug-digit pass here. Same source for GL and Vulkan.
+    if (a < 0.5) discard;
+    a = 1.0;
+    emissive = (vVal & 127) > 0 ? 0.55 : 0.0;
   } else if (vMode == MODE_WIRE0 || vMode == MODE_WIRE1) {                       // wire
     int ch = vMode - MODE_WIRE0, s = clamp(vVal, 0, 64);
     float fs = float(s);
