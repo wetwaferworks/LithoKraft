@@ -5,7 +5,7 @@
 in vec3 vWorld; in vec3 vNormal; in float vAO; in vec2 vUV;
 flat in int vLayer; flat in int vVal; flat in int vMode; flat in int vRot;
 uniform sampler2DArray uTex; uniform sampler2D uPal;
-// Split array fallback when layer count exceeds GL_MAX_ARRAY_TEXTURE_LAYERS (TheReefs / Intel HD 2000).
+// Split array fallback when layer count exceeds GL_MAX_ARRAY_TEXTURE_LAYERS (seen on an Intel HD 2000 test machine).
 // uTexArrayCap==0: single array in uTex (unchanged). Else layer>=cap is sampled from uTex1 at layer-cap.
 #define LITHO_GL_TEX_SPLIT
 uniform sampler2DArray uTex1; uniform int uTexArrayCap;
