@@ -77,11 +77,31 @@ Spawn underwaferSetup(ChunkMap& w, int size) {
 // The Wafer additionally gets its code surface rules (dead-silicon remap, die-grid scribe
 // lines, crystal accents): JSON material names resolve by texture key and cannot name the
 // new biome blocks (40-48), so those rules place BlockIds directly (see wafer_biomes.h).
+// 2026-11-19 (JD): AC Flat checkerboard. acflat.json lays the Flat Lab plain in Aluminum Block;
+// this rule turns every solid block of a chunk with (cx + cz) odd into Copper Block, so chunk
+// (cx + cz) even = aluminum, odd = copper. Pure function of the chunk coordinate: any chunk,
+// any distance, same result every launch.
+class cAcFlatCheckerSurface final : public litholattice::procgen::ISurfaceRule {
+ public:
+  void apply(litholattice::procgen::StageContext& ctx) const override {
+    if (((ctx.chunk.cx + ctx.chunk.cz) & 1) == 0) return;  // aluminum chunk: as generated
+    using litholattice::procgen::MaterialId;
+    const int n = ctx.chunk.size;
+    for (int z = 0; z < n; ++z)
+      for (int x = 0; x < n; ++x) {
+        const int h = ctx.maps.height[size_t(z * n + x)];
+        for (int y = std::min(h, ctx.blocks.height() - 1); y >= 0; --y)
+          if (ctx.blocks.get(x, y, z) != litholattice::procgen::kAirMaterial) ctx.blocks.set(x, y, z, MaterialId(kCopperBlock));
+      }
+  }
+};
+
 std::shared_ptr<const cColumnGen> makeGenerator(const WorldgenSettings& settings, const std::string& id) {
   std::string err;
   const auto extraSurface = [&]() {
     std::vector<std::unique_ptr<litholattice::procgen::ISurfaceRule>> rules;
     if (id == "wafer") rules = waferSurfaceRules();
+    if (id == "acflat") rules.push_back(std::make_unique<cAcFlatCheckerSurface>());  // 2026-11-19 (JD): AC Flat
     return rules;
   };
   // README design: "the wafer is seed-independent" -- pin the wafer generator to fixed world
@@ -180,6 +200,19 @@ cDimensionReg createDimensions(const WorldgenSettings& settings) {
   };
   ct->chunks.setRegistry(&blockRegistry());
   r.add(std::move(ct));
+  // 2026-11-19 (JD): "AC Flat" -- the Flat Lab plain as a per-chunk aluminum / copper checkerboard
+  // (assets/worldgen/acflat.json + cAcFlatCheckerSurface). Nothing else placed. Used only by
+  // --ac-flat / the world picker. Spawn on a chunk corner (4 tiles in view), feet on the floor.
+  auto ac = std::make_unique<Dimension>();
+  ac->id = "acflat"; ac->name = "AC Flat"; ac->biomes = {"ac_flat"};
+  ac->generator = makeGenerator(settings, ac->id); ac->belowWorldFill = kStone;
+  ac->setup = [](ChunkMap& w, int size) -> Spawn {
+    const int c = std::max(1, size / 2) * 16;  // chunk corner at the centre of the pre-baked square
+    const int h = std::max(0, w.surfaceY(c, c));
+    return {float(c), float(h) + 1.f, float(c), 0.785f, -0.35f};
+  };
+  ac->chunks.setRegistry(&blockRegistry());
+  r.add(std::move(ac));
   return r;
 }
 

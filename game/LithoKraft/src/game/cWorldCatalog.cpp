@@ -21,6 +21,8 @@ cWorldCatalog::cWorldCatalog() {
       {"boltlab", "Bolt PCHIE Lab", {"--bolt-lab"}, bolt},
       // 2026-11-12 (JD t5296u): "call it component test, and put it in the menu". One spawn per pad.
       {"component-test", "Component Test", {"--component-test"}, cComponentTestWorld::spawnIds()},
+      // 2026-11-19 (JD): "Put it on the main menu. As A C flat." Aluminum / copper chunk checkerboard.
+      {"ac-flat", "AC Flat", {"--ac-flat"}, {"spawn"}},
   };
 }
 
@@ -33,6 +35,7 @@ int cWorldCatalog::indexFor(const std::string& benchScene, const std::string& di
   std::string id;
   if (benchScene == "boltlab") id = "boltlab";
   else if (benchScene == "componenttest") id = "component-test";
+  else if (benchScene == "acflat") id = "ac-flat";
   else if (benchScene == "testworld" && dimension == "flatlab") id = "flatlab";
   else if (benchScene == "testworld") id = examples ? "testworld-examples" : "testworld";
   else if (benchScene == "wire-torture") id = "wire-torture";

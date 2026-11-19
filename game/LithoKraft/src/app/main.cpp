@@ -1141,6 +1141,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--pchie-maze") && i + 1 < argc) { cfg.benchScene = "pchiemaze"; cfg.dimension = "flatlab"; cfg.pchieMazeFile = argv[++i]; }  // 2026-11-10 (JD t5033u, PCHIE P7): in-engine B1 maze for the PCHIE reasoning model
     else if (!std::strcmp(argv[i], "--bolt-lab")) { cfg.benchScene = "boltlab"; cfg.dimension = "flatlab"; }  // 2026-10-30 (JD): Bolt PCHIE Lab stations on the Flat Lab plain
     else if (!std::strcmp(argv[i], "--flat-lab")) { cfg.benchScene = "testworld"; cfg.testWorldExamples = true; cfg.dimension = "flatlab"; }  // 2026-10-30 (JD): flat white Ceramic plain, every component row + every Examples / torture build
+    else if (!std::strcmp(argv[i], "--ac-flat")) { cfg.benchScene = "acflat"; cfg.dimension = "acflat"; }  // 2026-11-19 (JD): AC Flat, aluminum / copper chunk checkerboard
     else if (!std::strcmp(argv[i], "--component-test")) { cfg.benchScene = "componenttest"; cfg.dimension = "componenttest"; }  // 2026-11-12 (JD t5295u): flat Wafer Silicon plain, one 3x3-chunk pad per Trace component
     else if (!std::strcmp(argv[i], "--test-world-examples")) { cfg.benchScene = "testworld"; cfg.testWorldExamples = true; }  // 2026-10-25 (JD): test world + Examples pads (clocks, ...) in any build
     else if (!std::strcmp(argv[i], "--rom-screen")) romScreen = int(num(32, 64));
@@ -1286,7 +1287,7 @@ int main(int argc, char** argv) {
     else {
       std::printf("usage: LithoKraft [--version] [--selftest] [--dim wafer|organic] [--size chunks] "
                   "[--tps 32|64|128|256|512] [--tps-unlock (debug: --tps up to 8192, powers of 2)] [--no-euv] [--radius chunks] [--render-threads 1|2|4|8|16|32|64] [--sw-scale 0.5|0.75|1.0] [--seconds s] [--vsync] [--display windowed|maximized|borderless|fullscreen] [--monitor N] [--resolution WxH] [--refresh Hz] [--log file] "
-                  "[--pack pack_64|pack_32] [--resource-pack dir]... [--scripts source|exe|dir] [--mute] [--renderer software|gl33|vulkan] [--aa off|fxaa|ssaa2x] [--bench seconds] [--bench-path orbit|stream|flyover|walk|still] [--showcase wafer] [--frame-dump dir] [--frame-hash dir] [--bench-scene default|circuits|display|framebuffer|redirector|wall-pixel|pattern-wall|sawtooth|wire-torture|litho|litho-wired|testworld] [--test-world [--rom-screen 32|64]] [--test-world-examples] [--flat-lab] [--bolt-lab] [--component-test] [--pchie-maze file] [--spawn name] [--capture] [--scene-size n] [--scene-rows 1-64 (wall-pixel <= 16, sawtooth)] [--pattern checkers|circles (pattern-wall)] [--screen-orient flat|vertical] [--perf-headless [json]] [--soak minutes] [--bench-json file] [--stream-bench [file.json]] [--det-budget] [--ui-shot file.png [--ui-view hud|menu|settings|pause|inventory]] [--icon-scale 1|1.25|1.5|2] [--hud-icon-scale x] [--inv-icon-scale x] [--hotbar-layout row|rows2|nine] [--present fifo|mailbox|immediate] [--save-dir dir] [--no-save] [--verify-mesh] [--no-verify] [--mcp-stdio] "
+                  "[--pack pack_64|pack_32] [--resource-pack dir]... [--scripts source|exe|dir] [--mute] [--renderer software|gl33|vulkan] [--aa off|fxaa|ssaa2x] [--bench seconds] [--bench-path orbit|stream|flyover|walk|still] [--showcase wafer] [--frame-dump dir] [--frame-hash dir] [--bench-scene default|circuits|display|framebuffer|redirector|wall-pixel|pattern-wall|sawtooth|wire-torture|litho|litho-wired|testworld] [--test-world [--rom-screen 32|64]] [--test-world-examples] [--flat-lab] [--bolt-lab] [--component-test] [--ac-flat] [--pchie-maze file] [--spawn name] [--capture] [--scene-size n] [--scene-rows 1-64 (wall-pixel <= 16, sawtooth)] [--pattern checkers|circles (pattern-wall)] [--screen-orient flat|vertical] [--perf-headless [json]] [--soak minutes] [--bench-json file] [--stream-bench [file.json]] [--det-budget] [--ui-shot file.png [--ui-view hud|menu|settings|pause|inventory]] [--icon-scale 1|1.25|1.5|2] [--hud-icon-scale x] [--inv-icon-scale x] [--hotbar-layout row|rows2|nine] [--present fifo|mailbox|immediate] [--save-dir dir] [--no-save] [--verify-mesh] [--no-verify] [--mcp-stdio] "
                   "[--vk-validation] [--vk-arena host|device|rebar] [--gl-arena on|off] [--handshake-workers n] [--stub-models] [--seed n] [--cities on|off] [--noise-preview graph.json [--preview-out f.png] "
                   "[--preview-output name] [--preview-size px] [--preview-scale blocks/px] [--preview-y y]]\n");
       return 0;
@@ -1413,6 +1414,11 @@ int main(int argc, char** argv) {
   }
 #endif
   if (cfg.benchScene == "boltlab" && saveDir.empty()) noSave = true;  // 2026-10-30: rebuilt every launch, like the test world
+  if (cfg.benchScene == "acflat") {  // 2026-11-19 (JD): persists like the Flat Lab, own dir <data root>/saves/ac-flat
+    static const bool kFresh = [] { const char* e = std::getenv("LL_TESTWORLD_FRESH"); return e && e[0] == '1'; }();
+    if (saveDir.empty() && !noSave && !kFresh) saveDir = (dataRoot(argv[0]) / "saves" / "ac-flat").lexically_normal().string();
+    if (saveDir.empty()) noSave = true;
+  }
   if (cfg.benchScene == "componenttest") {  // 2026-11-12 (JD): persists like the Flat Lab, own dir <data root>/saves/component-test
     static const bool kFresh = [] { const char* e = std::getenv("LL_TESTWORLD_FRESH"); return e && e[0] == '1'; }();  // 1 = fresh, never saved
     if (saveDir.empty() && !noSave && !kFresh) saveDir = (dataRoot(argv[0]) / "saves" / "component-test").lexically_normal().string();
