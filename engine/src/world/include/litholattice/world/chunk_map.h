@@ -69,15 +69,20 @@ class ChunkMap {
     dir_->publish(std::move(m), structureGen_);
     publishedGen_ = structureGen_;
   }
-  /// Tick side: adopts the newest directory whose generation matches the live structure.
-  /// A publish that has not caught up is left unused (counted: staleAdoptions). JD 2026-11-17 r6:
-  /// do not drop the last adopted directory and fall back to the live map — the owner may be
-  /// changing structure without the world gate, so the tick side keeps the last consistent view
-  /// until a matching publish arrives.
+  /// Tick side: adopts the newest published directory. A directory whose generation is behind the
+  /// live structure is still used (it is an immutable, fully kept-alive snapshot) and counted in
+  /// staleAdoptions. JD 2026-11-17 r6 still holds: never fall back to the live map, since the owner
+  /// may be changing structure without the world gate.
   void adoptDirectory() {
     const cColumnDirectory::Dir* d = dir_->adopt();
-    if (d && d->gen == structureGen_) { tickDir_ = d; return; }
-    if (d) dir_->noteStale();
+    // H1 crash fix (2026-11-18): adopt() frees the previous directory as soon as a newer one is
+    // pending, and acknowledges the newer one, so the retired columns behind the older view can be
+    // reclaimed. Keeping the older view after that left tickDir_ pointing at freed memory (the tick
+    // thread crashed in Dir::find during column streaming). The adopted directory is the only view
+    // the retire/ack rules keep alive, so always read it; a generation mismatch is only counted.
+    if (!d) return;
+    tickDir_ = d;
+    if (d->gen != structureGen_) dir_->noteStale();
   }
   /// After the tick thread is joined (the stopper owns everything): forget the adopted view and free
   /// every retired column.
