@@ -47,6 +47,11 @@
 #include "litholattice/procgen/shrubs.h"          // spawn garden sprite pins (2026-10-13)
 #include "litholattice/render/block_materials.h"
 #include "litholattice/render/cpu_texture_array.h"  // Cortana 2026-10-16: BUG-0003 test
+#include "litholattice/render/software_renderer.h"  // 2026-11-16 trace_bake_cpu
+#include "litholattice/core/math.h"
+#include "litholattice/mcp/mcp_senses.h"  // encodePngRgb (trace_bake_cpu shots)
+#include <cmath>
+#include <cstdlib>
 #include "litholattice/render/overlay_geometry.h"
 #include "litholattice/render_vk/vulkan_renderer.h"
 #include "litholattice/audio/audio_selftest.h"
@@ -1950,6 +1955,122 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
           if (v.layerIndex() == arm->layer) { mnY = std::min(mnY, int(v.y)); mxY = std::max(mxY, int(v.y)); }
       check(ok && arm && mxY >= 0 && mnY == 16 && mxY == 16 + 3,
             "appearance: port risers stand on the wire's seat (real materials, flat component span)");
+    }
+    {  // 2026-11-16 trace_bake_cpu (JD 4:18 PM: "Have CloudAtlas make a 64 px software set";
+       // "Turning with the wire is fine"). Exercises the Trace on-wire bake on CPU paths:
+       // (a) pack_64 (software): all 780 tow_ layers load at 64 px, the layer total stays under
+       //     the 2048 array limit, and a fixture wire meshes its baked layer (value bit 128);
+       //     software frames at strengths 0 / 1 / 16 / 33 / 64 hash into GOLDEN lines.
+       // (b) pack_128 (the GL/VK set): the same fixture picks the 128 px ring bake for each level;
+       //     the picked layer's texels hash into GOLDEN lines (the GL-equivalent CPU path: the
+       //     shader's baked branch draws that texel as-is after the 0.5 alpha test).
+       // LL_TRACE_BAKE_SHOTS=<dir> also writes the software frames as PNGs.
+      static const char* const kStems[] = {"trace", "trace_corner", "trace_cross", "trace_dot", "trace_end", "trace_t"};
+      auto towName = [](const char* col, const char* stem, int s) { char n[48]; std::snprintf(n, sizeof n, "tow_%s_%s_s%02d", col, stem, s); return std::string(n); };
+      auto allBaked = [&](const BlockMaterials& m, const cTextureReg& tr, int px) {
+        int found = 0;
+        for (const char* col : {"red", "blue"})
+          for (const char* st : kStems)
+            for (int s = 0; s <= 64; ++s)
+              if (const FaceMaterial* f = m.named(towName(col, st, s))) found += tr.texture(TextureId{f->layer}).image.width() == px;
+        return found;
+      };
+      auto fixture = [&](int s) {  // red straight span z=5, blue z=7, x 4..8 on stone (ends + straights)
+        MeshInput in{};
+        for (auto& id : in.id) id = kAir;
+        auto at = [&](int x, int y, int z) -> BlockId& { return in.id[meshPadIndex(x + 1, y + 1, z + 1)]; };
+        auto stAt = [&](int x, int y, int z) -> CellState& { return in.st[meshPadIndex(x + 1, y + 1, z + 1)]; };
+        for (int x = 3; x <= 9; ++x) for (int z = 4; z <= 8; ++z) at(x, 0, z) = kStone;
+        for (int x = 4; x <= 8; ++x) { at(x, 1, 5) = kRedTrace; stAt(x, 1, 5) = makeState(s); at(x, 1, 7) = kBlueTrace; stAt(x, 1, 7) = makeState(s); }
+        return in;
+      };
+      auto bakedQuads = [](const ChunkMesh& m, const FaceMaterial* f, int s) {
+        int n = 0;
+        if (f) for (const PackedVertex& v : m.verts) n += v.layerIndex() == f->layer && (v.value & 128) && (v.value & 127) == s;
+        return n;
+      };
+      auto fnv = [](const uint32_t* p, size_t n) { uint64_t h = 1469598103934665603ull; for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; } return h; };
+      static const int kLevels[] = {0, 1, 16, 33, 64};
+      const char* shots = std::getenv("LL_TRACE_BAKE_SHOTS");
+      const size_t layers64 = tex.textures().size();
+      std::printf("  trace_bake_cpu: pack_64 layer total %zu (array limit 2048)\n", layers64);
+      check(ok && allBaked(*mats, tex, 64) == 780 && layers64 < 2048,
+            "trace_bake_cpu: pack_64 loads all 780 software bakes (tow_*, 64 px) and stays under 2048 layers");
+      bool meshOk = ok, distinct = true, covered = true;
+      std::vector<uint64_t> swH;
+      constexpr int W = 192, H = 128;
+      for (int s : kLevels) {
+        const ChunkMesh m = meshSubChunk(fixture(s), MeshContext{blockRegistry(), *mats, &blockAppearance()});
+        meshOk = meshOk && bakedQuads(m, mats->named(towName("red", "trace", s)), s) > 0 && bakedQuads(m, mats->named(towName("blue", "trace", s)), s) > 0 &&
+                 bakedQuads(m, mats->named(towName("red", "trace_end", s)), s) > 0;
+        cSoftwareRenderer sw;
+        sw.setPerPixelShading(true);
+        sw.setShimmer(false);  // render-clock wave off: frames are a pure function of the mesh
+        sw.textureArray().upload(tex);
+        sw.setMaterials(*mats);
+        sw.resize(W, H);
+        sw.clear(0xFF202428);
+        const Vec3 eye{6.5f, 4.6f, 9.6f}, target{6.5f, 1.0f, 6.0f};
+        Vec3 fwd{target.x - eye.x, target.y - eye.y, target.z - eye.z};
+        const float len = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+        fwd.x /= len; fwd.y /= len; fwd.z /= len;
+        const Mat4 vp = mul(perspective(float(50.0 * 3.14159265358979 / 180.0), float(W) / float(H), 0.1f, 100.f), lookDir(eye, fwd));
+        sw.renderMesh(m.verts.data(), m.verts.size(), vp.m);
+        const auto& fb = sw.framebuffer();
+        size_t lit = 0;
+        for (size_t i = 0; i < size_t(W) * H; ++i) lit += fb.pixels[i] != 0xFF202428u;
+        covered = covered && lit > size_t(W) * H / 8;
+        const uint64_t h = fnv(&fb.pixels[0], size_t(W) * H);
+        for (uint64_t o : swH) distinct = distinct && o != h;
+        swH.push_back(h);
+        std::printf("    GOLDEN trace_bake_sw_s%02d=%016llx\n", s, (unsigned long long)h);
+        if (shots && *shots) {
+          std::vector<uint8_t> rgb(size_t(W) * H * 3), png;
+          for (size_t i = 0; i < size_t(W) * H; ++i) { const uint32_t p = fb.pixels[i]; rgb[3 * i] = uint8_t(p >> 16); rgb[3 * i + 1] = uint8_t(p >> 8); rgb[3 * i + 2] = uint8_t(p); }
+          char nm[64]; std::snprintf(nm, sizeof nm, "/trace_sw64_s%02d.png", s);
+          if (litholattice::mcp::encodePngRgb(W, H, rgb.data(), png)) { std::ofstream f(std::string(shots) + nm, std::ios::binary); f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size())); }
+        }
+      }
+      check(meshOk, "trace_bake_cpu: the fixture wire meshes the software bake for its strength (value bit 128, straight + end, red + blue) at 0/1/16/33/64");
+      check(ok && covered && distinct, "trace_bake_cpu: software frames at 0/1/16/33/64 draw the wire and differ per strength (GOLDEN trace_bake_sw_sNN)");
+      // Pinned 2026-11-16 from gate iT64 (c3dd716). Update deliberately, with the cause, if the bake
+      // art, the fixture, the camera or the software shading of baked strips changes.
+      static const uint64_t kSwGolden[] = {0xdf7a8677f73187bdull, 0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull,
+                                           0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
+      bool swPinned = swH.size() == 5;
+      for (size_t i = 0; swPinned && i < 5; ++i) swPinned = swH[i] == kSwGolden[i];
+      check(ok && swPinned, "trace_bake_cpu: software frames match the pinned goldens (trace_bake_sw_s00/01/16/33/64)");
+      // (b) the 128 px GL/VK set through the same resource path.
+      std::vector<std::filesystem::path> d128 = packDirs;
+      if (!d128.empty()) d128.back() = std::filesystem::path(d128.back()).parent_path() / "pack_128";
+      cResourceMgr rm128(d128);
+      rm128.reload();
+      const auto mats128 = rm128.materials();
+      const cTextureReg& tex128 = rm128.textures();
+      const size_t layers128 = tex128.textures().size();
+      std::printf("  trace_bake_cpu: pack_128 layer total %zu (array limit 2048)\n", layers128);
+      bool ok128 = ok && mats128 && allBaked(*mats128, tex128, 128) == 780 && layers128 < 2048, glDistinct = true;
+      std::vector<uint64_t> glH;
+      for (int s : kLevels) {
+        const FaceMaterial* f = mats128 ? mats128->named(towName("red", "trace", s)) : nullptr;
+        if (!f) { ok128 = false; continue; }
+        const ChunkMesh m = meshSubChunk(fixture(s), MeshContext{blockRegistry(), *mats128, &blockAppearance()});
+        ok128 = ok128 && bakedQuads(m, f, s) > 0;
+        const Image& im = tex128.texture(TextureId{f->layer}).image;
+        std::vector<uint32_t> px;  // the baked branch: alpha < 0.5 discards, else the texel as-is
+        for (int y = 0; y < im.height(); ++y)
+          for (int x = 0; x < im.width(); ++x) { const uint8_t* p = im.pixel(x, y); px.push_back(p[3] < 128 ? 0u : (0xFF000000u | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2])); }
+        const uint64_t h = fnv(px.data(), px.size());
+        for (uint64_t o : glH) glDistinct = glDistinct && o != h;
+        glH.push_back(h);
+        std::printf("    GOLDEN trace_bake_gl_s%02d=%016llx\n", s, (unsigned long long)h);
+      }
+      check(ok128 && glDistinct, "trace_bake_cpu: pack_128 loads all 780 GL/VK bakes (128 px, < 2048 layers); the fixture picks the ring bake per strength (GOLDEN trace_bake_gl_sNN)");
+      static const uint64_t kGlGolden[] = {0xd04753454acedf4aull, 0xdb8a49276061682bull, 0x5877548820cc4e8eull,
+                                           0xc9692c87964bd3a2ull, 0x2effd3b025f2a8c8ull};  // pinned from iT64, as above
+      bool glPinned = glH.size() == 5;
+      for (size_t i = 0; glPinned && i < 5; ++i) glPinned = glH[i] == kGlGolden[i];
+      check(ok128 && glPinned, "trace_bake_cpu: GL/VK bake texels match the pinned goldens (trace_bake_gl_s00/01/16/33/64)");
     }
     {  // 2026-10-16 (JD): Alpha build counter - fields 0..63, carry left on 64.
       using V = std::array<int, 4>;

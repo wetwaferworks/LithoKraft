@@ -120,12 +120,12 @@ void main() {
       vWorld.y -= (1.0 - k) * (1.0 - k) * uRevealHdr.w;
     }
   }
-  // PlayB (JD t4332u) / PlayI: value readouts are meshed one 1/16 step above the model top;
-  // drop them 3/64 so they sit 1/64 above it (1 px at 64, 2 px at 128). MUST adjust vWorld
-  // before the MVP multiply — PlayB Vulkan applied it after, so clip Y never moved (LED text floated).
-  // Modes: 15=kShadeReadout, 19/20/21=kShadeDigits* (Latchor/Repeator/Randor). All LED text.
-  // s2-PlayD: build 9 look: PlayB Vulkan applied the drop after the MVP (no-op), so readouts were not dropped. Restore: uncomment.
-  // if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
+  // Readout drop (JD 2026-11-16): value readouts are meshed one 1/16 step above the model top.
+  // Drop their +Y faces 3/64 so they sit 1/64 above it (2 px at 128), the same as the software
+  // renderer's transformVertex and world-Y lighting. Modes: 15 = kShadeReadout, 19/20/21 =
+  // kShadeDigits/Rep/Rnd. Applied to vWorld before uVP (a drop after the MVP never moves clip Y).
+  // Must match chunk.vert exactly. Render only: meshes and hashes are unchanged.
+  if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
   vec4 p = uVP * vec4(vWorld, 1.0);
   gl_Position = vec4(p.x, -p.y, (p.z + p.w) * 0.5, p.w);
   if (revealHide) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);  // P7: not yet etched (whole triangle clipped)
