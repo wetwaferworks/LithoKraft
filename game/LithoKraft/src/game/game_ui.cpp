@@ -105,7 +105,7 @@ void cGameUi::rebuildHud() {
   // BOTH name-label rows above it (slotName_ and lookName_, 24 each) plus
   // margins. The old sum cleared only one label row and the block's last
   // lines sat on the looked-at name.
-  controlsPanel_->setLayout(ui::Layout::at({0, 1}, {0, 1}, {8 * k, -(6 + 40 * hotbarScale_ + 48 + 12) * k}));
+  controlsPanel_->setLayout(ui::Layout::at({0, 1}, {0, 1}, {8 * k, -(6 + hotbarHeightUnits() * hotbarScale_ + 48 + 12) * k}));
   controlsText_ = &controlsPanel_->add<ui::cLabel>("", "hud_controls");  // 2026-11-01 (JD): fixed size
   controlsText_->setColor({0.9f, 0.95f, 1.f, 1.f});
 
@@ -134,11 +134,19 @@ void cGameUi::rebuildHud() {
   splash_->setColor({0.75f, 0.85f, 1.f, 1.f});
   splash_->setLayout(ui::Layout::at({1, 1}, {1, 1}, {-8 * k, -8 * k}));
 
-  auto& bar = hud_->add<ui::cStackPanel>(ui::Orientation::Horizontal, 4 * k * hotbarScale_, "hud");
+  // 2026-11-18 (JD): hotbarLayout() row keeps today's single row; rows2 stacks two rows of 8;
+  // nine builds all 16 and update() shows the 9 around the selection.
+  const bool twoRows = hotbarRows() == 2;
+  auto& bar = hud_->add<ui::cStackPanel>(twoRows ? ui::Orientation::Vertical : ui::Orientation::Horizontal, 4 * k * hotbarScale_, "hud");
   bar.setId("hotbar");
   bar.setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -6 * k}));
+  ui::cStackPanel* barRows[2] = {&bar, &bar};
+  if (twoRows) {
+    barRows[0] = &bar.add<ui::cStackPanel>(ui::Orientation::Horizontal, 4 * k * hotbarScale_);
+    barRows[1] = &bar.add<ui::cStackPanel>(ui::Orientation::Horizontal, 4 * k * hotbarScale_);
+  }
   for (int i = 0; i < kHotbarSlots; ++i) {
-    ui::cSlot& slot = bar.add<ui::cSlot>(ui::Vec2{40 * k * hotbarScale_, 40 * k * hotbarScale_});  // kHotbarScale (JD 2026-10-25)
+    ui::cSlot& slot = barRows[twoRows && i >= hotbarCols() ? 1 : 0]->add<ui::cSlot>(ui::Vec2{40 * k * hotbarScale_, 40 * k * hotbarScale_});  // kHotbarScale (JD 2026-10-25)
     slot.setScale(hotbarScale_ / kInventoryScale);  // frame + caption grow with the slot (relative to the base cell, so --icon-scale grows them too)
     slot.setStyleClass("hotbar_slot");  // C9 2026-11-12 (JD): own outline class; D9: #8A2EFF, 3 px
     // 2026-10-24 (JD): one row of 16; captions are the direct-select keys (1..9, 0), slots 11..16 are wheel-only.
@@ -149,9 +157,9 @@ void cGameUi::rebuildHud() {
     slots_[size_t(i)] = &slot;
   }
   slotName_ = &hud_->add<ui::cLabel>();
-  slotName_->setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -(40 * hotbarScale_ + 6 + 24) * k}));
+  slotName_->setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -(hotbarHeightUnits() * hotbarScale_ + 6 + 24) * k}));
   lookName_ = &hud_->add<ui::cLabel>();  // 2026-10-16 (JD): one line above the held-item name
-  lookName_->setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -(40 * hotbarScale_ + 6 + 24 + 24) * k}));
+  lookName_->setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -(hotbarHeightUnits() * hotbarScale_ + 6 + 24 + 24) * k}));
   lookName_->setColor({1.f, 1.f, 1.f, 1.f});
   slotName_->setShadow(true);  // 2026-11-01 (JD): held-item + looked-at names always get a drop shadow
   lookName_->setShadow(true);
@@ -496,11 +504,21 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     lay.flex = 1;
     paletteHost_->setLayout(lay);
   }
-  auto& note = leftCol.add<ui::cLabel>(
+  // 2026-11-18 (JD: stay inside the box): with a bigger inventory icon size the one-line-per-rule note ran
+  // past the picker panel's right edge, so it wraps into shorter lines. Default size keeps the old text.
+  auto& note = leftCol.add<ui::cLabel>(invIconScaleMul() != 1.f ? std::string(
+      "Palette is an infinite source.\n"
+      "Click: a full stack (512) in your hand.\n"
+      "Click a slot on the right to put it down.\n"
+      "Shift-click: first free hotbar slot (else " + std::to_string(selectedSlot + 1) + ").\n"
+      "Click a filled slot: pick it up. Again: put\n"
+      "down, merge or swap. Click the palette while\n"
+      "holding: put it back. Q: throw one.\n"
+      "Shift+Q: throw the stack. E/Esc: close") : std::string(
       "Palette is an infinite source. Click: full stack (512) in your hand; click any slot on the right to put it down.\n"
       "Shift-click: straight to the first free hotbar slot (else slot " + std::to_string(selectedSlot + 1) + "). Click a slot on the right: pick its stack up.\n"
       "Click again: put it down, merge it, or swap. Click the palette while holding: put it back.\n"
-      "Q over a slot: throw one item into the world. Shift+Q: throw the whole stack. E/Esc: close", "hud_small");
+      "Q over a slot: throw one item into the world. Shift+Q: throw the whole stack. E/Esc: close"), "hud_small");
   note.setId("palette-note");
   // ---------------- RIGHT: JD's Nov 3 inventory, in its sub-frame ----
   // The inventory window subframe, sibling to the picker window under
@@ -524,6 +542,7 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     ui::cSlot& slot = parent.add<ui::cSlot>(size);
     slot.setId(id);
     slot.setData(kCarryData + flat);
+    if (invIconScaleMul() != 1.f) slot.setCaptionFit(0.7f, 0.4f);  // 2026-11-18: count stays a corner tag inside the cell
     // Cursor stack (2026-11-11): carry slots dispatch on the PRESS
     // edge and hand EVERY press to the game, filled or empty: the
     // game resolves lift / place / merge / swap from its cursor
@@ -1206,6 +1225,18 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
     std::vector<std::string> body(m.postViewLines.begin() + 1, m.postViewLines.end() - 1);
     postViewText_->setText(joinLines(body));
     postViewHint_->setText(m.postViewLines.back());
+  }
+  if (hotbarLayout() == HotbarLayout::Nine) {  // 2026-11-18: keep the selection inside the 9 visible slots
+    const int cols = hotbarCols();
+    const int sel = std::clamp(m.selected, 0, kHotbarSlots - 1);
+    int first = hotbarFirst_;
+    if (sel < first) first = sel;
+    if (sel >= first + cols) first = sel - cols + 1;
+    hotbarFirst_ = std::clamp(first, 0, kHotbarSlots - cols);
+    for (int i = 0; i < kHotbarSlots; ++i) {
+      const bool want = i >= hotbarFirst_ && i < hotbarFirst_ + cols;
+      if (slots_[size_t(i)]->visible() != want) slots_[size_t(i)]->setVisible(want);
+    }
   }
   for (int i = 0; i < kHotbarSlots; ++i) {
     ui::cSlot& slot = *slots_[size_t(i)];

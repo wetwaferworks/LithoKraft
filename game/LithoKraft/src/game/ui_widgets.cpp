@@ -802,8 +802,8 @@ void cSlot::paint(Painter& p) const {
     const Theme& th = theme();
     const Vec2 cell = th.glyph();
     const float wantAbs = th.pixelTextScale(st.textScale * scale_);
-    const float byW = (r.w - 2.f) / (cell.x * float(caption_.size()));
-    const float byH = (r.h * 0.6f) / cell.y;
+    const float byW = (capW_ > 0.f ? r.w * capW_ - 2.f : r.w - 2.f) / (cell.x * float(caption_.size()));
+    const float byH = (r.h * capH_) / cell.y;
     float absFit = std::min(wantAbs, std::floor(byW));
     absFit = std::min(absFit, std::floor(byH));
     if (absFit < 1.f) absFit = 1.f;  // smallest scale the pipeline can paint

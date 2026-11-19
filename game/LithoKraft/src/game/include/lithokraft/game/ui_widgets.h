@@ -427,6 +427,9 @@ class cSlot : public cWidget {
   }
   bool selected() const { return selected_; }
   cSlot& setScale(float k) { scale_ = k; return *this; }
+  /// 2026-11-18 (JD: "stay inside the bounds of the box"): the largest share of the slot's width and
+  /// height the stack count may take. Defaults keep the old fit (full width less 2 px, 60% height).
+  cSlot& setCaptionFit(float wFrac, float hFrac) { capW_ = wFrac; capH_ = hFrac; return *this; }
   /// Cursor-stack plan (2026-11-11, Cinnabar press timing): OPT-IN
   /// press-edge activation. A press-activated slot emits "press" on the
   /// left PointerDown itself and swallows the matching release (no
@@ -452,6 +455,7 @@ class cSlot : public cWidget {
   Color tint_{1, 1, 1, 1};
   bool selected_ = false;
   float scale_ = 1.f;
+  float capW_ = 0.f, capH_ = 0.6f;  // 0 width share = the old "width less 2 px"
   bool pressActivated_ = false;  // opt-in press-edge dispatch (see setPressActivated)
   int armedButton_ = -1;  // which button's Down armed WS_PRESSED (-1 = none; bug hunt #37)
 };

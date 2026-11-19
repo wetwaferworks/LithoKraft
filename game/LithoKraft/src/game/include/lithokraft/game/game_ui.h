@@ -187,22 +187,56 @@ class cGameUi {
   /// extra multiplier on inventory/hotbar slot and icon sizes, and on the
   /// inventory window so the bigger cells still fit. Read from LL_ICON_SCALE
   /// or --icon-scale (default 1 keeps the current sizes). Captured once.
+  static float envIconScale(const char* name) {  // 0 = unset or unreadable
+    const char* e = std::getenv(name);
+    if (!e || !e[0]) return 0.f;
+    char* end = nullptr;
+    const float v = std::strtof(e, &end);
+    if (end == e || v <= 0.f) return 0.f;
+    return v > 4.f ? 4.f : v;
+  }
   static float iconScaleMul() {
-    static const float m = [] {
-      const char* e = std::getenv("LL_ICON_SCALE");
-      if (!e || !e[0]) return 1.f;
-      char* end = nullptr;
-      const float v = std::strtof(e, &end);
-      if (end == e || v <= 0.f) return 1.f;
-      return v > 4.f ? 4.f : v;
-    }();
+    static const float m = [] { const float v = envIconScale("LL_ICON_SCALE"); return v > 0.f ? v : 1.f; }();
     return m;
   }
-  static float inventoryScale() { return kInventoryScale * iconScaleMul(); }
-  static float inventoryWindowScale() { return kInventoryWindowScale * iconScaleMul(); }
-  static float hotbarIconScale() { return kHotbarScale * iconScaleMul(); }
+  /// 2026-11-18 (JD 9:30 PM: 2x for the HUD, 1.5x inside the inventory menus):
+  /// separate HUD and inventory multipliers. LL_HUD_ICON_SCALE (--hud-icon-scale)
+  /// and LL_INV_ICON_SCALE (--inv-icon-scale); each falls back to LL_ICON_SCALE, then 1.
+  static float hudIconScaleMul() {
+    static const float m = [] { const float v = envIconScale("LL_HUD_ICON_SCALE"); return v > 0.f ? v : iconScaleMul(); }();
+    return m;
+  }
+  static float invIconScaleMul() {
+    static const float m = [] { const float v = envIconScale("LL_INV_ICON_SCALE"); return v > 0.f ? v : iconScaleMul(); }();
+    return m;
+  }
+  /// 2026-11-18: hotbar arrangement candidates for big HUD icons (JD picks one).
+  /// LL_HOTBAR_LAYOUT (--hotbar-layout): row = one row of 16 (default, today's),
+  /// rows2 = two rows of 8, nine = 9 visible slots that follow the selection (wheel / keys scroll it).
+  enum class HotbarLayout { Row, TwoRows, Nine };
+  static HotbarLayout hotbarLayout() {
+    static const HotbarLayout l = [] {
+      const char* e = std::getenv("LL_HOTBAR_LAYOUT");
+      const std::string v = e ? e : "";
+      if (v == "rows2" || v == "two-rows") return HotbarLayout::TwoRows;
+      if (v == "nine" || v == "9") return HotbarLayout::Nine;
+      return HotbarLayout::Row;
+    }();
+    return l;
+  }
+  static int hotbarCols() {
+    const HotbarLayout l = hotbarLayout();
+    return l == HotbarLayout::TwoRows ? kHotbarSlots / 2 : l == HotbarLayout::Nine ? 9 : kHotbarSlots;
+  }
+  static int hotbarRows() { return hotbarLayout() == HotbarLayout::TwoRows ? 2 : 1; }
+  /// Hotbar block height in scale-1 units: rows of 40 plus the 4-unit gaps between them.
+  static float hotbarHeightUnits() { const int r = hotbarRows(); return float(r) * 40.f + float(r - 1) * 4.f; }
+  static float inventoryScale() { return kInventoryScale * invIconScaleMul(); }
+  static float inventoryWindowScale() { return kInventoryWindowScale * invIconScaleMul(); }
+  static float hotbarIconScale() { return kHotbarScale * hudIconScaleMul(); }
   static float hotbarScaleFor(float viewportW, float k) {
-    const float rowUnits = kHotbarSlots * 40.f + (kHotbarSlots - 1) * 4.f;  // slot + gap units at scale 1
+    const int cols = hotbarCols();
+    const float rowUnits = float(cols) * 40.f + float(cols - 1) * 4.f;  // slot + gap units at scale 1 (one row)
     const float fit = (viewportW - 16.f) / (k * rowUnits);
     const float want = hotbarIconScale();
     return fit < want ? fit : want;
@@ -255,6 +289,7 @@ class cGameUi {
   float scale_ = 0;  // HUD scale the widgets were built for (0 = not built)
   ui::cWidget* hud_ = nullptr;
   float hotbarScale_ = 0;  ///< hotbarIconScale() capped to the window (hotbarScaleFor); filled in update()
+  int hotbarFirst_ = 0;  ///< first visible slot in the "nine" hotbar layout
   ui::cPanel* debugPanel_ = nullptr;
   ui::cLabel* debugText_ = nullptr;
   ui::cLabel* tickText_ = nullptr;       ///< 2026-10-31 (JD): tick stability line (coloured)
