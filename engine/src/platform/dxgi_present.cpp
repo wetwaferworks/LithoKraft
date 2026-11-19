@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
+#include <cstdlib>
 #include <cstring>
 #include "litholattice/core/log.h"
 
@@ -24,6 +26,7 @@ struct cDxgiPresenter::Impl {
   IDXGISwapChain1* sc = nullptr;
   ID3D11Texture2D* upload = nullptr;  // dynamic, CPU-write
   int w = 0, h = 0;
+  bool tearing = false;  // 2026-11-18 perf: DXGI_FEATURE_PRESENT_ALLOW_TEARING supported; vsync-off frames are not held to the refresh rate
   ~Impl() { rel(upload); rel(sc); rel(ctx); rel(dev); }
 
   bool resize(int nw, int nh) {
@@ -33,6 +36,16 @@ struct cDxgiPresenter::Impl {
       HRESULT hr = dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxdev));
       if (SUCCEEDED(hr)) hr = dxdev->GetAdapter(&ad);
       if (SUCCEEDED(hr)) hr = ad->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&fac));
+      if (SUCCEEDED(hr)) {  // 2026-11-18 perf: a windowed flip chain without ALLOW_TEARING is paced to the compositor even at sync interval 0
+        IDXGIFactory5* f5 = nullptr;
+        BOOL allow = FALSE;
+        if (SUCCEEDED(fac->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void**>(&f5))) &&
+            SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))))
+          tearing = allow != FALSE;
+        rel(f5);
+        const char* e = std::getenv("LL_SW_TEARING");
+        if (e && std::strcmp(e, "0") == 0) tearing = false;
+      }
       DXGI_SWAP_CHAIN_DESC1 d{};
       d.Width = UINT(nw); d.Height = UINT(nh);
       d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -42,12 +55,14 @@ struct cDxgiPresenter::Impl {
       d.Scaling = DXGI_SCALING_STRETCH;  // frame is render-resolution; DWM stretches to the client
       d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
       d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+      d.Flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
       if (SUCCEEDED(hr)) hr = fac->CreateSwapChainForHwnd(dev, hwnd, &d, nullptr, nullptr, &sc);
       if (fac && SUCCEEDED(hr)) fac->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
       rel(fac); rel(ad); rel(dxdev);
       if (FAILED(hr)) { rel(sc); w = h = 0; logError("dxgi present: swap chain creation failed (0x%08lx)", long(hr)); return false; }
+      logInfo("software present: DXGI tearing %s", tearing ? "allowed (vsync off runs uncapped)" : "not available");
     } else {
-      const HRESULT hr = sc->ResizeBuffers(0, UINT(nw), UINT(nh), DXGI_FORMAT_UNKNOWN, 0);
+      const HRESULT hr = sc->ResizeBuffers(0, UINT(nw), UINT(nh), DXGI_FORMAT_UNKNOWN, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
       if (FAILED(hr)) { w = h = 0; logError("dxgi present: ResizeBuffers failed (0x%08lx)", long(hr)); return false; }
     }
     D3D11_TEXTURE2D_DESC td{};
@@ -90,7 +105,7 @@ bool cDxgiPresenter::present(const uint32_t* pixels, int w, int h, bool vsync) {
   if (FAILED(m.sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back)))) return false;
   m.ctx->CopyResource(back, m.upload);
   back->Release();
-  const HRESULT hr = m.sc->Present(vsync ? 1 : 0, 0);
+  const HRESULT hr = m.sc->Present(vsync ? 1 : 0, (!vsync && m.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
   return SUCCEEDED(hr) || hr == DXGI_STATUS_OCCLUDED;
 }
 }  // namespace litholattice
