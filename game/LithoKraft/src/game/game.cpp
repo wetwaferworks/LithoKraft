@@ -3664,7 +3664,16 @@ void Game::onFocusChanged(bool focused) {
   // 2026-10-31 (JD: after alt-tab + maximize the mouse was not recaptured): a pause that focus
   // loss opened is undone when focus returns - back to play, cursor recaptured (main.cpp applies
   // the grab). A pause the player opened (Esc) stays. Also un-sticks the post-load focus blip.
+#if defined(__linux__)
+  // 2026-11-19 (JD, Ubuntu): no recapture on focus-in. GNOME/Xwayland sends focus out/in around
+  // title-bar drags, maximize and Alt-Tab, so resuming here grabbed the cursor back while JD was
+  // trying to maximize. The focus pause stays up; a click in the view (or Resume / Esc) resumes
+  // and captures. Windows keeps the 2026-10-31 auto-resume below.
+  if (focused && pausedByFocus_) logInfo("focus: back - still paused, cursor free (Linux: click in the view to resume)");
+  if ((false)) {
+#else
   if (focused && pausedByFocus_) {
+#endif
     pausedByFocus_ = false;
     if (menuState_ == MenuState::Playing && pauseState_ == PauseState::MenuPaused && !inventoryOpen_ && !editorOpen()) {
       ui_.closePause();

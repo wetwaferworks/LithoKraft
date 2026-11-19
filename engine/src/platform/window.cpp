@@ -27,8 +27,62 @@
 #include <sstream>
 #include "glfw_input_backend.h"
 #include "litholattice/core/log.h"
+#if defined(__linux__)
+#include <cstdlib>
+#include <filesystem>
+#endif
 
 namespace litholattice {
+
+#if defined(__linux__)
+// 2026-11-19 (JD, Ubuntu + Deskflow): how a captured cursor turns the camera on Linux.
+//   raw    - GLFW_CURSOR_DISABLED + raw (relative) motion: the previous behaviour.
+//   warp   - GLFW_CURSOR_DISABLED, raw motion off: GLFW's warp-to-centre deltas from ordinary motion.
+//   hidden - GLFW_CURSOR_HIDDEN, no grab / warp / pointer lock: deltas between absolute positions,
+//            which is what a software KVM (Deskflow, Synergy, Barrier, Input Leap) injects. Under
+//            Xwayland a disabled cursor becomes a locked pointer that only receives relative motion,
+//            so injected absolute motion never reached the camera.
+// LL_MOUSE_MODE=raw|warp|hidden picks one; unset or "auto" picks hidden when a KVM client process
+// is running, else raw. Windows / web: unchanged (raw).
+enum class LinuxMouseMode { Raw, Warp, Hidden };
+static bool kvmClientRunning(std::string* which) {
+  static const char* const kNames[] = {"deskflow", "deskflow-client", "deskflow-core", "deskflow-gui", "synergy", "synergyc",
+                                       "synergy-core", "barrier", "barrierc", "input-leap", "input-leapc"};
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator("/proc", ec)) {
+    const std::string pid = e.path().filename().string();
+    if (pid.empty() || !std::isdigit(static_cast<unsigned char>(pid[0]))) continue;
+    std::ifstream in(e.path() / "comm");
+    std::string comm;
+    if (!(in && std::getline(in, comm))) continue;
+    for (const char* n : kNames)
+      if (comm == n) { if (which) *which = comm; return true; }
+  }
+  return false;
+}
+static LinuxMouseMode linuxMouseMode() {
+  static const LinuxMouseMode mode = [] {
+    const char* e = std::getenv("LL_MOUSE_MODE");
+    const std::string v = e ? e : "auto";
+    LinuxMouseMode m = LinuxMouseMode::Raw;
+    std::string why = "LL_MOUSE_MODE=" + v;
+    if (v == "raw") m = LinuxMouseMode::Raw;
+    else if (v == "warp") m = LinuxMouseMode::Warp;
+    else if (v == "hidden") m = LinuxMouseMode::Hidden;
+    else {
+      std::string kvm;
+      if (kvmClientRunning(&kvm)) { m = LinuxMouseMode::Hidden; why = "auto: KVM client '" + kvm + "' running"; }
+      else why = "auto: no KVM client running";
+    }
+    logInfo("mouse: Linux capture mode %s (%s); LL_MOUSE_MODE=raw|warp|hidden overrides",
+            m == LinuxMouseMode::Raw ? "raw (disabled cursor + raw motion)" : m == LinuxMouseMode::Warp ? "warp (disabled cursor, no raw motion)"
+                                                                                : "hidden (hidden cursor, absolute-position deltas, no grab)",
+            why.c_str());
+    return m;
+  }();
+  return mode;
+}
+#endif
 
 struct Window::Impl {
   GLFWwindow* win = nullptr;
@@ -54,6 +108,15 @@ std::unique_ptr<Window> Window::create(const WindowDesc& d) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
   }
+#if defined(__linux__)
+  // 2026-11-19 (JD: no icon in the Ubuntu dock): a stable WM_CLASS, so GNOME matches the window to
+  // ~/.local/share/applications/lithokraft.desktop (StartupWMClass=LithoKraft) and shows its icon.
+  glfwWindowHintString(GLFW_X11_CLASS_NAME, "LithoKraft");
+  glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "lithokraft");
+#ifdef GLFW_WAYLAND_APP_ID
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, "lithokraft");
+#endif
+#endif
   GLFWwindow* gw = glfwCreateWindow(d.width, d.height, d.title.c_str(), nullptr, nullptr);
   if (!gw) {
     logError(vulkan ? "window creation (Vulkan, no API) failed" : "window / GL 3.3 context creation failed");
@@ -69,6 +132,9 @@ std::unique_ptr<Window> Window::create(const WindowDesc& d) {
   w->impl_ = std::make_unique<Impl>();
   w->impl_->win = gw;
   w->impl_->input = std::make_unique<cGlfwInputBackend>(gw);
+#if defined(__linux__)
+  if (linuxMouseMode() != LinuxMouseMode::Raw) glfwSetInputMode(gw, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+#endif
   w->vsync_ = d.vsync;
   w->winW_ = d.width; w->winH_ = d.height;
   glfwGetWindowPos(gw, &w->winX_, &w->winY_);
@@ -222,7 +288,12 @@ void Window::setTopmost(bool on) {
   topmost_ = on;
   glfwSetWindowAttrib(impl_->win, GLFW_FLOATING, on ? GLFW_TRUE : GLFW_FALSE);
 }
-bool Window::cursorReallyCaptured() const { return glfwGetInputMode(impl_->win, GLFW_CURSOR) == GLFW_CURSOR_DISABLED; }
+bool Window::cursorReallyCaptured() const {
+#if defined(__linux__)
+  if (linuxMouseMode() == LinuxMouseMode::Hidden) return glfwGetInputMode(impl_->win, GLFW_CURSOR) == GLFW_CURSOR_HIDDEN;
+#endif
+  return glfwGetInputMode(impl_->win, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
+}
 void Window::takeFocusEdges(int& lost, int& gained) { impl_->input->takeFocusEdges(lost, gained); }
 
 bool Window::loadGamepadMappings(const std::string& path) {
@@ -247,6 +318,13 @@ void Window::setClipboardText(const std::string& text) { glfwSetClipboardString(
 void Window::setCursorCaptured(bool c) {
   captured_ = c;
   impl_->input->resetMouseBaseline();
+#if defined(__linux__)
+  if (linuxMouseMode() == LinuxMouseMode::Hidden) {
+    glfwSetInputMode(impl_->win, GLFW_CURSOR, c ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+    if (!c) showCursorNow();
+    return;
+  }
+#endif
   glfwSetInputMode(impl_->win, GLFW_CURSOR, c ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
   if (!c) showCursorNow();
 }
