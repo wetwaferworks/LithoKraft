@@ -3744,9 +3744,127 @@ void Game::openWorldPicker() {
   std::vector<std::string> spawns{"spawn"};
   for (const auto& m : tpMarks_) spawns.push_back(m.first);
   const int cur = cWorldCatalog::instance().indexFor(cfg_.benchScene, cfg_.dimension, cfg_.testWorldExamples);
+  // 2026-11-19 (JD, Litho GUI shell): the picker also lists every world folder under <data root>/saves.
   worldPicker_.open(ui_.root(), std::max(1.f, ui_.root().theme().scale()), cur, std::move(spawns),
-                    [this](int w, const std::string& s) { pickWorld(w, s); }, [this] { openWorldFolderDialog(); });
-  logInfo("menu: world picker open (current world %d)", cur);
+                    [this](int w, const std::string& s) { pickWorld(w, s); }, [this] { openWorldFolderDialog(); },
+                    cfg_.savesRoot, [this](const std::string& f, const std::string& s) { pickWorldFolder(f, s); },
+                    cfg_.worldFromFolder ? cfg_.saveDir : std::string());
+  logInfo("menu: world picker open (current world %d, saves '%s', %d rows)", cur, cfg_.savesRoot.c_str(),
+          worldPicker_.visibleRowCount());
+}
+
+// 2026-11-19 (JD, Litho GUI shell): a world folder from the picker's saves scan. The loaded folder
+// world continues in place (like the catalog's "Continue here"); any other folder loads in-process
+// through the world_load <folder> path.
+void Game::pickWorldFolder(const std::string& folder, const std::string& spawn) {
+  const bool same = cfg_.worldFromFolder && !cfg_.saveDir.empty() &&
+                    std::filesystem::path(folder).lexically_normal() == std::filesystem::path(cfg_.saveDir).lexically_normal();
+  if (same) {
+    if (spawn.empty()) enterPlay();
+    else startAt(spawn);
+    return;
+  }
+  logInfo("menu: world picker -> folder %s", requestWorldLoadFolder(folder, spawn == "spawn" ? std::string() : spawn).c_str());
+}
+
+// ---- 2026-11-19 (JD, Litho GUI shell): boot / loading screen -------------------------------------
+namespace {
+std::string upperAscii(std::string s) {
+  for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
+  return s;
+}
+constexpr double kBootTimeoutS = 15.0;  // never trap the player behind a slow stream: play streams on
+}  // namespace
+
+void Game::beginBoot(const std::string& label, const std::string& thenSpawn, bool thenPlay) {
+  boot_ = BootState{};
+  boot_.play = thenPlay;
+  boot_.spawn = thenSpawn;
+  if (!cfg_.bootScreen || benchSet_) {  // bench / harness / --ui-shot: the old direct flow
+    finishBoot();
+    return;
+  }
+  // The loading line names the world: a catalog id -> its title, a folder -> its name.
+  std::string name;
+  const auto& cat = cWorldCatalog::instance().entries();
+  for (const auto& e : cat)
+    if (e.id == label) name = e.title;
+  if (name.empty() && !label.empty()) name = std::filesystem::path(label).filename().string();
+  if (name.empty()) {
+    const int cur = cWorldCatalog::instance().indexFor(cfg_.benchScene, cfg_.dimension, cfg_.testWorldExamples);
+    if (cfg_.worldFromFolder && !cfg_.saveDir.empty()) name = std::filesystem::path(cfg_.saveDir).filename().string();
+    else if (cur >= 0) name = cat[size_t(cur)].title;
+  }
+  boot_.active = true;
+  bootScreen_.open(ui_.root(), std::max(1.f, ui_.root().theme().scale()), "LithoKraft",
+                   name.empty() ? std::string("LOADING THE WAFER") : "LOADING " + upperAscii(name), [this] { finishBoot(); });
+  bootScreen_.log("World build ...... OK");
+  bootScreen_.log("Columns .......... 0/" + std::to_string(streamFootprintColumns()));
+  logInfo("boot: Litho GUI boot screen open ('%s', %zu footprint columns, then %s)", name.c_str(), streamFootprintColumns(),
+          thenPlay ? (thenSpawn.empty() ? "play" : thenSpawn.c_str()) : "menu");
+}
+
+void Game::finishBoot() {
+  const bool wasActive = boot_.active;
+  const bool play = boot_.play;
+  const std::string spawn = boot_.spawn;
+  const double secs = boot_.seconds;
+  boot_.active = false;
+  boot_.play = false;
+  if (wasActive) logInfo("boot: complete after %.1f s", secs);
+  if (play) {
+    if (spawn.empty()) enterPlay();
+    else startAt(spawn);
+  }
+}
+
+size_t Game::streamFootprintResident() const {
+  if (!streamer_ || !active_ || !streamCentreSet_) return 0;
+  const int pcx = streamCx_, pcz = streamCz_, r = effectiveStreamRadius(cfg_);
+  size_t n = 0;
+  for (int dz = -r; dz <= r; ++dz)
+    for (int dx = -r; dx <= r; ++dx) {
+      const int dist = cfg_.diamondStreamArea ? std::abs(dx) + std::abs(dz) : std::max(std::abs(dx), std::abs(dz));
+      if (dist <= r && active_->chunks.column(pcx + dx, pcz + dz)) ++n;
+    }
+  return n;
+}
+
+// Boot progress from real state (read-only: no sim, stream or hash input changes): resident
+// footprint columns fill 90% of the bar, the rest waits for the stream to settle (first-wave
+// meshes back, out of the L0 hold). Without a player streamer the stream counts as settled.
+void Game::tickBoot(float dt) {
+  if (!boot_.active && !bootScreen_.isOpen()) return;
+  if (bootScreen_.isOpen()) {
+    boot_.seconds += double(std::max(0.f, dt));
+    const size_t total = streamFootprintColumns();
+    const size_t have = std::min(total, streamFootprintResident());
+    const bool settled = streamSettled();
+    if (!boot_.residentLogged && have != boot_.lastResident) {
+      boot_.lastResident = have;
+      bootScreen_.updateLastLog("Columns .......... " + std::to_string(have) + "/" + std::to_string(total));
+    }
+    const bool allResident = have >= total || settled;
+    if (allResident && !boot_.residentLogged) {
+      boot_.residentLogged = true;
+      bootScreen_.updateLastLog("Columns .......... OK");
+      bootScreen_.log("Meshes ........... ");
+    }
+    if (settled && !boot_.settledLogged) {
+      boot_.settledLogged = true;
+      bootScreen_.updateLastLog("Meshes ........... OK");
+    }
+    float f = total ? float(have) / float(total) : 1.f;
+    f = settled ? 1.f : std::min(0.99f, 0.9f * f + (allResident ? 0.05f : 0.f));
+    if (boot_.seconds >= kBootTimeoutS && f < 1.f) {
+      bootScreen_.log("Streaming ........ continues in play");
+      logInfo("boot: %.0f s cap reached (%zu/%zu columns, %s): the world keeps streaming in play", boot_.seconds, have, total,
+              streamUnsettledReason() ? streamUnsettledReason() : "settled");
+      f = 1.f;
+    }
+    bootScreen_.setProgress(f);
+  }
+  bootScreen_.tick(ui_.root(), std::max(1.f, ui_.root().theme().scale()), dt);
 }
 
 void Game::pickWorld(int world, const std::string& spawn) {
@@ -4428,6 +4546,10 @@ void Game::updateUi(float dt, int width, int height) {
   else if (editorWasOpen_) captured_ = true;  // closing the editor returns to play
   editorWasOpen_ = editorOpen();
   ui_.update(hudModel(), {float(width), float(height)}, dt);
+  // 2026-11-19 (JD, Litho GUI shell): the picker polls its filter / follows the viewport; the boot
+  // screen advances from real stream state. Both are no-ops while closed.
+  worldPicker_.tick(ui_.root(), std::max(1.f, ui_.root().theme().scale()));
+  tickBoot(dt);
 }
 
 // Break / Place / Use / PickBlock become sim edits (applied at the sim's next tick boundary).
@@ -4845,7 +4967,9 @@ void Game::update(float dt, int width, int height) {
     }
   }
   bool uiClick = false, uiEscape = false;
-  const bool modalWasOpen = ui_.root().modalOpen();
+  // 2026-11-19: the Litho GUI picker / boot screen are engine popups (not facade dialogs), so they
+  // count here too - Escape closing them must never reach the launch menu's Esc-quits rule.
+  const bool modalWasOpen = ui_.root().modalOpen() || worldPicker_.isOpen() || bootScreen_.isOpen();
   routeUiInput(uiClick, uiEscape, width, height);
   // Keybind dispatch (HL1-style): the console owns the binding table; the
   // input pump dispatches here, after UI routing. Suppressed while the debug

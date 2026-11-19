@@ -1401,6 +1401,12 @@ int main(int argc, char** argv) {
   cfg.settings = settings;
   cfg.worldPicker = benchSeconds <= 0;  // 2026-10-30 (JD): interactive launches: Play opens the world picker
   cfg.settingsPath = settingsPath;
+  // 2026-11-19 (JD, Litho GUI shell): the world picker lists <data root>/saves; the boot screen shows
+  // on interactive launches only (bench, harness and --ui-shot keep the direct flow and its pixels).
+  // LL_BOOT_SCREEN=0 turns the boot screen off.
+  cfg.savesRoot = (dataRoot(argv[0]) / "saves").lexically_normal().string();
+  cfg.bootScreen = benchSeconds <= 0 && uiShot.empty() &&
+                   [] { const char* e = std::getenv("LL_BOOT_SCREEN"); return !(e && e[0] == '0'); }();
   const ScriptsDirChoice scripts = findScriptsDir(argv[0], scriptsMode);
   cfg.scriptsDir = scripts.dir;
   // Saves: <data root>/saves/world by default; --bench never loads or saves (repeatable runs).
@@ -1754,9 +1760,15 @@ int main(int argc, char** argv) {
     // game.wantsCursorCaptured() every frame.
     if (benchSeconds <= 0) {
       game.enterMenu();
-      if (!cfg.startSpawn.empty()) game.startAt(cfg.startSpawn);  // 2026-10-30: picked from the world picker
       // 2026-10-26 (F3 lag trace): LL_TRACE_F3_WALK skips straight to play for the unattended repro.
-      if (const char* w = std::getenv("LL_TRACE_F3_WALK"); w && std::atoi(w) > 0) game.enterPlay();
+      if (const char* w = std::getenv("LL_TRACE_F3_WALK"); w && std::atoi(w) > 0) {
+        if (!cfg.startSpawn.empty()) game.startAt(cfg.startSpawn);
+        game.enterPlay();
+      } else {
+        // 2026-11-19 (JD, Litho GUI shell): the boot screen over the menu while the spawn area streams
+        // in, then --spawn's start (2026-10-30) exactly as before; no boot screen = the old direct calls.
+        game.beginBoot("", cfg.startSpawn, !cfg.startSpawn.empty());
+      }
     }
 
     F.tStart = Clock::now(); F.tLast = F.tStart; F.tTitle = F.tStart; F.tPerf = F.tStart;
@@ -1934,8 +1946,9 @@ int main(int argc, char** argv) {
         window->setDisplay(d);
       });
       ng.enterMenu();
-      if (!next.startSpawn.empty()) ng.startAt(next.startSpawn);
-      else ng.enterPlay();
+      // 2026-11-19 (JD, Litho GUI shell): the boot screen while the new world streams in, then play
+      // (or the picked spawn), the same follow-up as before.
+      ng.beginBoot(req.label, next.startSpawn, true);
       F.tLast = Clock::now();
       logInfo("world load '%s': done | teardown %.0f ms (exit save + joins %.0f ms, mesh clear %.0f ms), build %.0f ms | save '%s'", req.label.c_str(),
               std::chrono::duration<double, std::milli>(tl1 - tl0).count(),

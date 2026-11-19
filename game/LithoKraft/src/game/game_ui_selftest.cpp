@@ -26,6 +26,7 @@
 #include "lithokraft/game/ui_textedit.h"
 #include "lithokraft/game/ui_widgets.h"
 #include "lithokraft/game/cWorldPicker.h"  // 2026-11-07: world picker geometry probe (JD bug report)
+#include "lithokraft/game/cBootScreen.h"  // 2026-11-19 (JD): Litho GUI boot screen
 
 namespace lithokraft {
 namespace {
@@ -1246,95 +1247,141 @@ void testSettingsDialog(Checker& check) {
 }
 
 // 2026-11-07 (JD bug report on Alpha build 16): clicking Play opened the
-// world picker as a floating title with its content collapsed/clipped at the
-// top-left of the screen. Probe: open the REAL picker through a cGameUi at
-// JD's 1920x1080, lay out one frame, and pin the dialog geometry (centered,
-// full content inside the viewport) plus the Escape behavior (picker closes,
-// nothing else fires).
+// world picker collapsed at the top-left. 2026-11-19 (JD, Litho GUI shell):
+// the picker is now the Litho GUI file-picker layout built from the engine's
+// litho_gui widgets (Popup > Frame > Window > ...), so the probe pins the new
+// structure at JD's 1920x1080: the window fills the viewport (inside it),
+// the world list is a real VirtualList with every catalog world (AC Flat
+// included), a saves-folder world shows up from the scan, a row click selects
+// through real pointer dispatch, Open picks the selected world, and Escape
+// closes the picker without picking.
 void testWorldPicker(Checker& check) {
   cGameUi gui({{}, {}, {}, {}, {}, {}, {}, {}, {}});
   HudModel m;
   m.visible = false;
   gui.update(m, {1920, 1080}, 0.016f);  // one frame so theme scale settles
+  const float k = std::max(1.f, gui.root().theme().scale());
+  // A throwaway saves folder: one world folder (level.json), one plain folder (ignored), and a
+  // catalog world's own save dir (merged into the catalog row, not listed twice).
+  namespace fs = std::filesystem;
+  const fs::path saves = fs::temp_directory_path() / ("lk-picker-saves-" + std::to_string(::getpid()));
+  std::error_code ec;
+  fs::remove_all(saves, ec);
+  fs::create_directories(saves / "ALU Stress 128", ec);
+  fs::create_directories(saves / "not-a-world", ec);
+  fs::create_directories(saves / "ac-flat", ec);
+  { std::ofstream(saves / "ALU Stress 128" / "level.json") << "{}"; }
+  { std::ofstream(saves / "ac-flat" / "level.json") << "{}"; }
   cWorldPicker picker;
-  bool picked = false;
-  picker.open(gui.root(), std::max(1.f, gui.root().theme().scale()), 0, {"spawn"},
-              [&](int, const std::string&) { picked = true; }, {});
+  int pickedWorld = -2;
+  std::string pickedFolder;
+  picker.open(gui.root(), k, 0, {"spawn"}, [&](int w, const std::string&) { pickedWorld = w; }, {}, saves.string(),
+              [&](const std::string& f, const std::string&) { pickedFolder = f; });
   gui.update(m, {1920, 1080}, 0.016f);  // the frame that lays the popup out
-  check(picker.isOpen(), "world picker: dialog opens over the menu root");
-  // The dialog lives in the popup tree, not under root(): the facade tracks
-  // it in the modal stack (topModal = most recent).
-  ui::cWidget* dlg = gui.root().topModal();
-  if (auto* dd = dynamic_cast<ui::cDialog*>(dlg)) {
-    std::printf("    [probe] dialog exempt=%d margin=(%.0f,%.0f,%.0f,%.0f) fixed=(%.0f,%.0f) ownersPending=%zu\n",
-                dd->layoutExempt ? 1 : 0, dd->margin.l, dd->margin.t, dd->margin.r, dd->margin.b,
-                dd->fixedW, dd->fixedH, gui.root().popupOwnersPending());
-    {
-      const lithogui::Rect tr = dd->treeRect();
-      std::printf("    [probe] dialog treeRect: %.0f,%.0f %.0fx%.0f | raw rect: %.0f,%.0f %.0fx%.0f\n",
-                  tr.x, tr.y, tr.w, tr.h, dd->rect().x, dd->rect().y, dd->rect().w, dd->rect().h);
-    }
-    // Bisect the layout chain inside ONE update: sample the dialog rect
-    // after each stage of cGameUi::update's tail (update(dt), then layout).
-    gui.root().update(0.016f);
-    const lithogui::Rect s1 = dd->rect();
-    std::printf("    [probe] dialog rect after root.update(dt): %.0f,%.0f %.0fx%.0f\n", s1.x, s1.y, s1.w, s1.h);
-    gui.root().layout({1920, 1080});
-    const lithogui::Rect s2 = dd->rect();
-    std::printf("    [probe] dialog rect after root.layout(vp): %.0f,%.0f %.0fx%.0f\n", s2.x, s2.y, s2.w, s2.h);
-    // Natural flow only (no manual place): open, one update, geometry.
-    gui.update(m, {1920, 1080}, 0.016f);
-    const lithogui::Rect r2 = dd->rect();
-    std::printf("    [probe] dialog rect after 2nd update: %.0f,%.0f %.0fx%.0f\n", r2.x, r2.y, r2.w, r2.h);
+  picker.tick(gui.root(), k);
+  check(picker.isOpen(), "world picker: opens over the menu root");
+  check(gui.root().popupOpen(), "world picker: the Litho GUI popup is on the context stack");
+  lithogui::Window* win = picker.windowForTest();
+  check(win != nullptr && win->title() == "Open World", "world picker: Litho GUI Window titled Open World");
+  if (win) {
+    const lithogui::Rect r = win->treeRect();
+    std::printf("    [probe] world picker window treeRect: x=%.1f y=%.1f w=%.1f h=%.1f (k=%.2f)\n", r.x, r.y, r.w, r.h, k);
+    check(r.w >= 1000 && r.h >= 600, "world picker: window has real size (not collapsed)");
+    check(r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 + 0.5f && r.y + r.h <= 1080 + 0.5f, "world picker: window sits inside the viewport");
   }
-  if (dlg) {
-    ui::cDialog* dd = dynamic_cast<ui::cDialog*>(dlg);
-    if (dd) {
-      const ui::Vec2 bm = dd->body().measure(gui.root().theme());
-      std::printf("    [probe] dialog body measure: %.1f x %.1f\n", bm.x, bm.y);
-      for (auto& c : dd->body().children()) {
-        auto* cw = dynamic_cast<ui::cWidget*>(c.get());
-        if (!cw) continue;
-        const ui::Vec2 cm = cw->measure(gui.root().theme());
-        std::printf("    [probe] body child '%s' measure: %.1f x %.1f\n", cw->facadeId().c_str(), cm.x, cm.y);
-        for (auto& g : cw->children()) {
-          auto* gw = dynamic_cast<ui::cWidget*>(g.get());
-          if (!gw) continue;
-          const ui::Vec2 gm = gw->measure(gui.root().theme());
-          std::printf("    [probe]   grandchild '%s' measure: %.1f x %.1f (layout size %.1f x %.1f)\n",
-                      gw->facadeId().c_str(), gm.x, gm.y, gw->layout().size.x, gw->layout().size.y);
-        }
-      }
-    }
+  int acFlat = -1, alu = -1, notWorld = -1, acFlatRows = 0;
+  for (int i = 0; i < picker.visibleRowCount(); ++i) {
+    const cWorldCatalog::Listing* l = picker.visibleRow(i);
+    if (l->id == "ac-flat") { acFlat = i; ++acFlatRows; }
+    if (l->id == "ALU Stress 128") alu = i;
+    if (l->id == "not-a-world") notWorld = i;
+    if (l->title == "ac-flat") ++acFlatRows;
   }
-  check(dlg != nullptr && dlg->facadeId() == "world-picker", "world picker: dialog is the tracked top modal");
-  if (dlg) {
-    // Geometry in TREE space (what the player sees / hit-testing uses):
-    // a dialog hosted on a popup lives under the popup's own coordinate
-    // frame, so raw rect() can be a design-space projection while
-    // treeRect() carries the real tree placement (2026-11-07).
-    const lithogui::Rect r = dlg->treeRect();
-    std::printf("    [probe] world picker dialog rect: x=%.1f y=%.1f w=%.1f h=%.1f\n", r.x, r.y, r.w, r.h);
-    check(r.w >= 500 && r.h >= 200, "world picker: dialog has real size (not collapsed)");
-    check(r.x >= 0 && r.y >= 0 && r.x + r.w <= 1920 && r.y + r.h <= 1080,
-          "world picker: dialog sits inside the viewport");
-    ui::cWidget* list = dlg->find("world-list");
-    ui::cWidget* first = nullptr;
-    if (list && !list->children().empty()) first = dynamic_cast<ui::cWidget*>(list->children().front().get());
-    if (first) {
-      const lithogui::Rect fr = first->treeRect();
-      std::printf("    [probe] first world button rect: x=%.1f y=%.1f w=%.1f h=%.1f\n", fr.x, fr.y, fr.w, fr.h);
-      check(fr.w >= 200 && fr.h >= 20, "world picker: world buttons have real size");
-      check(fr.x >= r.x && fr.y >= r.y && fr.x + fr.w <= r.x + r.w + 1 && fr.y + fr.h <= r.y + r.h + 1,
-            "world picker: world buttons land inside the dialog");
-    } else {
-      check(false, "world picker: world list has buttons");
+  check(picker.visibleRowCount() >= int(cWorldCatalog::instance().entries().size()), "world picker: every catalog world is listed");
+  check(acFlat >= 0 && acFlatRows == 1, "world picker: AC Flat listed once (its save folder merged into the catalog row)");
+  check(acFlat >= 0 && picker.visibleRow(acFlat)->kind == "Built-in, saved", "world picker: AC Flat row shows its save folder");
+  check(alu >= 0 && picker.visibleRow(alu)->catalog < 0, "world picker: a saves-folder world (ALU Stress 128) is listed from the scan");
+  check(notWorld < 0, "world picker: a folder without world files is not listed");
+  lithogui::VirtualList* list = picker.listForTest();
+  check(list != nullptr && list->totalCount() == picker.visibleRowCount(), "world picker: VirtualList bound to the rows");
+  if (list && alu >= 0) {
+    // Real pointer dispatch on the ALU row (tree space; the list lives in the scaled design frame).
+    const lithogui::Rect lr = list->treeRect();
+    const float rh = gui.root().gui().style().rowHeight * (list->rect().h > 0 ? lr.h / list->rect().h : 1.f);
+    const float y = lr.y + rh * (float(alu) + 0.5f);
+    if (y < lr.y + lr.h) {
+      gui.root().handleEvent(ui::UiEvent::down({lr.x + 40.f, y}));
+      gui.root().handleEvent(ui::UiEvent::up({lr.x + 40.f, y}));
+      check(list->selectedIndex() == alu, "world picker: clicking a row selects it (pointer dispatch)");
     }
+    picker.selectForTest(alu);
+    check(picker.spawnListForTest() && !picker.spawnListForTest()->items().empty() &&
+              picker.spawnListForTest()->items()[0] == "World spawn",
+          "world picker: a folder world offers its World spawn");
+    picker.openSelectedForTest();
+    check(!picker.isOpen(), "world picker: Open closes the picker");
+    check(fs::path(pickedFolder).filename() == "ALU Stress 128" && pickedWorld == -2,
+          "world picker: Open on a folder world picks it by folder (world_load <folder> path)");
   }
+  // Reopen: Escape closes without picking; Open on AC Flat picks the catalog world.
+  pickedWorld = -2;
+  pickedFolder.clear();
+  gui.update(m, {1920, 1080}, 0.016f);  // the closed popup is pruned at the facade's safe point
+  picker.open(gui.root(), k, 0, {"spawn"}, [&](int w, const std::string&) { pickedWorld = w; }, {}, saves.string(),
+              [&](const std::string& f, const std::string&) { pickedFolder = f; });
+  gui.update(m, {1920, 1080}, 0.016f);
   const bool consumed = gui.root().handleEvent(ui::UiEvent::keyDown(ui::Key::Escape));
   check(consumed, "world picker: Escape is consumed by the UI (never reaches the game's quit path)");
   check(!picker.isOpen(), "world picker: Escape closes the picker");
-  check(!picked, "world picker: Escape does not pick a world");
+  check(pickedWorld == -2 && pickedFolder.empty(), "world picker: Escape does not pick a world");
+  gui.update(m, {1920, 1080}, 0.016f);
+  picker.open(gui.root(), k, 0, {"spawn"}, [&](int w, const std::string&) { pickedWorld = w; }, {}, saves.string(),
+              [&](const std::string& f, const std::string&) { pickedFolder = f; });
+  gui.update(m, {1920, 1080}, 0.016f);
+  if (acFlat >= 0) {
+    picker.selectForTest(acFlat);
+    picker.openSelectedForTest();
+    check(pickedWorld >= 0 && cWorldCatalog::instance().entries()[size_t(pickedWorld)].id == "ac-flat" && pickedFolder.empty(),
+          "world picker: Open on AC Flat picks the catalog world (--ac-flat flags path)");
+  }
+  gui.update(m, {1920, 1080}, 0.016f);
+  fs::remove_all(saves, ec);
+}
+
+// 2026-11-19 (JD, Litho GUI shell): the boot screen is the engine's BootWindow in a modal popup;
+// shell-fed progress walks it Loading -> Complete -> Expanding -> Done and onDone fires once.
+void testBootScreen(Checker& check) {
+  cGameUi gui({{}, {}, {}, {}, {}, {}, {}, {}, {}});
+  HudModel m;
+  m.visible = false;
+  gui.update(m, {1920, 1080}, 0.016f);
+  const float k = std::max(1.f, gui.root().theme().scale());
+  cBootScreen boot;
+  int done = 0;
+  boot.open(gui.root(), k, "LithoKraft", "LOADING AC FLAT", [&] { ++done; });
+  boot.log("World build ...... OK");
+  boot.log("Columns .......... 0/441");
+  gui.update(m, {1920, 1080}, 0.016f);
+  check(boot.isOpen() && gui.root().popupOpen(), "boot screen: opens as a modal popup");
+  check(boot.windowForTest() && boot.windowForTest()->stage() == lithogui::BootStage::Loading, "boot screen: BootWindow starts Loading");
+  boot.setProgress(0.5f);
+  for (int i = 0; i < 30; ++i) boot.tick(gui.root(), k, 0.016f);
+  check(done == 0 && boot.isOpen(), "boot screen: holds while progress < 1");
+  boot.setProgress(1.f);
+  for (int i = 0; i < 200 && done == 0; ++i) { boot.tick(gui.root(), k, 0.016f); gui.update(m, {1920, 1080}, 0.016f); }
+  check(done == 1, "boot screen: onDone fires once when the BootWindow reaches Done");
+  check(!boot.isOpen(), "boot screen: closes itself after Done");
+  for (int i = 0; i < 5; ++i) boot.tick(gui.root(), k, 0.016f);
+  check(done == 1, "boot screen: onDone never fires twice");
+  // Escape skips it (the context closes the modal): onDone still fires once.
+  int done2 = 0;
+  gui.update(m, {1920, 1080}, 0.016f);
+  boot.open(gui.root(), k, "LithoKraft", "LOADING", [&] { ++done2; });
+  gui.update(m, {1920, 1080}, 0.016f);
+  gui.root().handleEvent(ui::UiEvent::keyDown(ui::Key::Escape));
+  boot.tick(gui.root(), k, 0.016f);
+  check(done2 == 1 && !boot.isOpen(), "boot screen: Escape skips to the follow-up exactly once");
+  gui.update(m, {1920, 1080}, 0.016f);
 }
 
 }  // namespace
@@ -1457,6 +1504,7 @@ int runGameUiSelfTest() {
   testSettingsFile(check);
   testLaunchMenu(check);
   testWorldPicker(check);
+  testBootScreen(check);  // 2026-11-19 (JD): Litho GUI boot screen
   testPauseMenu(check);
   testSettingsDialog(check);
   return check.fails();

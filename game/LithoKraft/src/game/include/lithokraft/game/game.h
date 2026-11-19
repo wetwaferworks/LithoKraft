@@ -76,6 +76,7 @@
 #include "litholattice/world/dimension.h"
 #include "lithokraft/game/game_ui.h"
 #include "lithokraft/game/cWorldPicker.h"
+#include "lithokraft/game/cBootScreen.h"  // 2026-11-19 (JD): Litho GUI boot / loading screen
 #include "lithokraft/game/script_editor.h"
 #include "lithokraft/game/settings.h"
 #include "lithokraft/game/ui_script_bindings.h"
@@ -114,6 +115,8 @@ struct GameConfig {
   int sceneCopies = 256;  ///< 2026-11-05 (JD): --copies for alu32 tiles
   bool worldPicker = false;  // 2026-10-30 (JD): menu Play opens the world picker (interactive launches; harness/tests keep direct Play)
   std::string startSpawn;    // 2026-10-30: --spawn <name>: skip the menu and start at this named spawn
+  std::string savesRoot;     // 2026-11-19 (JD): <data root>/saves - the world picker lists its world folders ("" = catalog only)
+  bool bootScreen = false;   // 2026-11-19 (JD): interactive launches show the Litho GUI boot screen while the world streams in
   std::string pchieMazeFile;  // 2026-11-10 (JD t5033u, PCHIE P7): --pchie-maze FILE (B1 grid text from pchie_lk_pilot)
   bool testWorldExamples = false;  // 2026-10-24 (JD): playtest builds add the Examples section to the test world
   std::string pattern = "checkers";  // pattern-wall: checkers | circles  // wall-pixel: rows (1-16)
@@ -255,6 +258,13 @@ class Game {
   void enterPlay();
   /// 2026-10-30 (JD): --spawn: enter play at a named spawn (tp mark), skipping the menu.
   void startAt(const std::string& spawn);
+  /// 2026-11-19 (JD, Litho GUI shell): after enterMenu(), show the boot / loading screen (the
+  /// engine's lithogui::BootWindow) over the menu while the spawn area streams in; when it
+  /// completes (or Escape skips it): thenPlay ? (thenSpawn empty ? enterPlay() : startAt(thenSpawn))
+  /// : stay on the menu. Without cfg.bootScreen (bench, harness, --ui-shot) the follow-up runs at
+  /// once, exactly as the callers did before.
+  void beginBoot(const std::string& label, const std::string& thenSpawn, bool thenPlay);
+  bool booting() const { return bootScreen_.isOpen() || boot_.active; }
   /// 2026-10-31 (JD, Load World): an in-process world load. The picker / console sets it; the
   /// app loop (main.cpp) sees it, destroys this Game (exit save on disk, sim + streamer + jobs
   /// drained) and builds the next one on the same window, renderer, pool and resources.
@@ -690,12 +700,24 @@ class Game {
   std::vector<BenchBox> benchExamples_;
   int benchFloorY_ = 0;
   cWorldPicker worldPicker_;                  ///< 2026-10-30 (JD): menu Play -> world + spawn
+  cBootScreen bootScreen_;                    ///< 2026-11-19 (JD): Litho GUI boot / loading screen
+  struct BootState {                          ///< 2026-11-19: what beginBoot does when the screen completes
+    bool active = false, play = false, residentLogged = false, settledLogged = false;
+    std::string spawn;
+    double seconds = 0.0;
+    size_t lastResident = size_t(-1);
+  } boot_;
+  void tickBoot(float dt);
+  void finishBoot();
+  /// Columns of the stream footprint around the last pump centre that are resident (boot progress).
+  size_t streamFootprintResident() const;
   std::optional<WorldLoadRequest> worldLoad_;  ///< 2026-10-31: in-process Load World request (main.cpp acts on it)
   cAsyncSaver saver_;                          ///< 2026-10-31: Save World (lock-free async save)
   cWorldLoadSoak soak_;                        ///< 2026-10-31: LL_WORLD_LOAD_SOAK test hook (default off)
   std::optional<cAsyncSaver::Result> lastAsyncSave_;
   void openWorldPicker();
   void pickWorld(int world, const std::string& spawn);
+  void pickWorldFolder(const std::string& folder, const std::string& spawn);  ///< 2026-11-19: a saves-folder world
   void openWorldFolderDialog();
   void pollWorldFolderDialog();  ///< 2026-10-31: lock-free poll of the off-thread folder dialog     ///< 2026-10-31 (JD): picker "Open world folder..."
   PlayerMeta playerMetaForSave();   ///< 2026-10-31: the player.lat record of the current player

@@ -1,6 +1,11 @@
 // World catalog: see cWorldCatalog.h. 2026-10-30 (JD).
 #include "lithokraft/game/cWorldCatalog.h"
 #include "lithokraft/content/component_test_world.h"  // 2026-11-12 (JD): Component Test spawns
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
+#include "lithokraft/game/cWorldConfigBuilder.h"  // looksLikeWorld (2026-11-19 world picker scan)
 
 namespace lithokraft {
 
@@ -43,6 +48,94 @@ int cWorldCatalog::indexFor(const std::string& benchScene, const std::string& di
   for (size_t i = 0; i < entries_.size(); ++i)
     if (entries_[i].id == id) return int(i);
   return -1;
+}
+
+// 2026-11-19 (JD: Litho GUI shell, world picker scans the saves folder). The names match the
+// launch rules in main.cpp / cWorldConfigBuilder (<data root>/saves/<name>).
+std::string cWorldCatalog::saveFolderFor(const std::string& id) {
+  if (id == "default") return "world";
+  if (id == "testworld" || id == "testworld-examples" || id == "flatlab" || id == "component-test" || id == "ac-flat") return id;
+  return "";  // boltlab / wire-torture: rebuilt every launch, never saved
+}
+
+namespace {
+// "YYYY-MM-DD HH:MM" in local time for the newest top-level entry of `dir` ("" when none).
+std::string newestStamp(const std::filesystem::path& dir) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  bool any = false;
+  fs::file_time_type newest{};
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code tec;
+    const fs::file_time_type t = it->last_write_time(tec);
+    if (tec) continue;
+    if (!any || t > newest) newest = t;
+    any = true;
+  }
+  if (!any) return "";
+  // file_time_type -> system_clock without C++20 clock_cast (MSVC / libstdc++ both): shift by "now".
+  const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+      newest - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+  const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+  std::tm tmv{};
+#if defined(_WIN32)
+  localtime_s(&tmv, &tt);
+#else
+  localtime_r(&tt, &tmv);
+#endif
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tmv);
+  return buf;
+}
+}  // namespace
+
+std::vector<cWorldCatalog::Listing> cWorldCatalog::listWorlds(const std::string& savesRoot) const {
+  namespace fs = std::filesystem;
+  std::vector<Listing> out;
+  std::error_code ec;
+  const fs::path root(savesRoot);
+  const bool haveRoot = !savesRoot.empty() && fs::is_directory(root, ec);
+  for (size_t i = 0; i < entries_.size(); ++i) {
+    const Entry& e = entries_[i];
+    Listing l;
+    l.catalog = int(i);
+    l.id = e.id;
+    l.title = e.title;
+    l.spawns = e.spawns;
+    l.kind = "Built-in";
+    const std::string sub = saveFolderFor(e.id);
+    if (haveRoot && !sub.empty()) {
+      const fs::path p = root / sub;
+      if (cWorldConfigBuilder::looksLikeWorld(p.string())) {
+        l.folder = p.lexically_normal().string();
+        l.kind = "Built-in, saved";
+        l.modified = newestStamp(p);
+      }
+    }
+    out.push_back(std::move(l));
+  }
+  if (!haveRoot) return out;
+  std::vector<Listing> folders;
+  for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code dec;
+    if (!it->is_directory(dec) || dec) continue;
+    const std::string name = it->path().filename().string();
+    bool reserved = false;
+    for (const Entry& e : entries_)
+      if (!saveFolderFor(e.id).empty() && saveFolderFor(e.id) == name) reserved = true;
+    if (reserved || !cWorldConfigBuilder::looksLikeWorld(it->path().string())) continue;
+    Listing l;
+    l.id = name;
+    l.title = name;
+    l.folder = it->path().lexically_normal().string();
+    l.kind = "Saved world";
+    l.modified = newestStamp(it->path());
+    l.spawns = {"spawn"};
+    folders.push_back(std::move(l));
+  }
+  std::sort(folders.begin(), folders.end(), [](const Listing& a, const Listing& b) { return a.title < b.title; });
+  for (Listing& l : folders) out.push_back(std::move(l));
+  return out;
 }
 
 }  // namespace lithokraft
