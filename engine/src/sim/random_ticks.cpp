@@ -1,5 +1,8 @@
 #include "litholattice/sim/random_ticks.h"
 
+#include <array>
+#include <cassert>
+
 namespace litholattice {
 namespace {
 uint64_t splitmix(uint64_t x) {
@@ -47,6 +50,20 @@ uint64_t runRandomTicks(const ChunkMap& world, const cBlockReg& reg, const std::
   }
   uint64_t sampled = 0;
   std::vector<BlockId> lut;  // reused across sub-chunks; capacity retained
+  // perf 2026-11-18: per-call StableId -> BlockId memo. The registry is const for the whole call, so
+  // each distinct palette id is looked up once per call instead of once per section palette entry
+  // (same result as VoxelPalette::resolveBlockIds, same kind assert, fewer hash lookups).
+  struct MemoSlot { StableId sid = 0; BlockId id = kAir; bool used = false; };
+  std::array<MemoSlot, 64> memo{};
+  auto resolveSid = [&](StableId sid) -> BlockId {
+    MemoSlot& m = memo[size_t((sid ^ (sid >> 29)) & 63u)];
+    if (m.used && m.sid == sid) return m.id;
+    [[maybe_unused]] const auto kind = reg.kindOf(sid);
+    assert(!kind || *kind == EntryKind::Block);
+    const auto id = reg.findByStableId(sid);
+    m.sid = sid; m.id = id ? *id : kAir; m.used = true;
+    return m.id;
+  };
   for (size_t ci = 0; ci < ncols; ++ci) {
     const int cx = cols[ci].cx, cz = cols[ci].cz;
     const ChunkColumn* col = cols[ci].col;
@@ -55,7 +72,18 @@ uint64_t runRandomTicks(const ChunkMap& world, const cBlockReg& reg, const std::
       if (!sub || !sub->nonAir) continue;  // all-air sections cost nothing
       // Resolve the StableId palette to BlockIds once; picks below are O(1).
       const bool w64 = sub->blocks.width() == VoxelPalette::Width::W64;
-      if (!w64) sub->blocks.resolveBlockIds(reg, lut);
+      if (!w64) {
+        lut.clear();
+        bool anyTickable = false;
+        for (StableId sid : sub->blocks.palette()) {
+          const BlockId b = resolveSid(sid);
+          lut.push_back(b);
+          anyTickable = anyTickable || (b < tickable.size() && tickable[b]);
+        }
+        // perf 2026-11-18: no random-tickable block in this section's palette, so no pick below can
+        // call fn. The picks' only other effect is the count, and the RNG is reseeded per section.
+        if (!anyTickable) { sampled += uint64_t(perSection); continue; }
+      }
       uint64_t s = splitmix(tickIndex * 0x100000001b3ULL ^ uint64_t(packPos(cx, sy, cz)));
       for (int i = 0; i < perSection; ++i) {
         s = splitmix(s);
