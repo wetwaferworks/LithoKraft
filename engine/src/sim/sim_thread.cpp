@@ -1137,12 +1137,22 @@ void cSimThread::run() {
     } else {
       // t46u item 6a: pace as waitUntil does, but serve runBetweenTicks jobs while waiting (main used
       // to take the gate during this sleep; a once-per-frame camera raycast must not wait it out).
+      // perf 2026-11-18: at 512 TPS a tick leaves ~1.5 ms of tail, and the yield loop below spent all of it
+      // spinning (about 60% of a core in a 2C/4T profile), taking SMT time from the render threads. Where
+      // sleep_for is fine-grained (Linux, macOS, Android) nap 100 us at a time until the last 300 us. Windows
+      // keeps the yield (1 ms timer granularity). LL_SIM_TAIL_NAP=0/1 overrides. Pacing only; no sim state.
+#if defined(_WIN32)
+      static const bool kTailNap = [] { const char* e = std::getenv("LL_SIM_TAIL_NAP"); return e && e[0] == '1'; }();
+#else
+      static const bool kTailNap = [] { const char* e = std::getenv("LL_SIM_TAIL_NAP"); return !(e && e[0] == '0'); }();
+#endif
       const auto until = last + (stepDur_ - acc_);
       for (;;) {
         serveOwnerJobsGated();
         const auto left = until - Clock::now();
         if (left <= Ns(0)) break;
         if (left > std::chrono::microseconds(1500)) std::this_thread::sleep_for(std::min<Ns>(left - std::chrono::milliseconds(1), std::chrono::microseconds(250)));
+        else if (kTailNap && left > std::chrono::microseconds(300)) std::this_thread::sleep_for(std::chrono::microseconds(100));  // perf 2026-11-18: nap, don't yield-spin, the last 1.5 ms
         else std::this_thread::yield();
       }
     }
