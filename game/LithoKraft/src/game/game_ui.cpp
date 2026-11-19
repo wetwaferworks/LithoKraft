@@ -140,7 +140,7 @@ void cGameUi::rebuildHud() {
   bar.setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -6 * k}));
   for (int i = 0; i < kHotbarSlots; ++i) {
     ui::cSlot& slot = bar.add<ui::cSlot>(ui::Vec2{40 * k * hotbarScale_, 40 * k * hotbarScale_});  // kHotbarScale (JD 2026-10-25)
-    slot.setScale(hotbarScale_ / inventoryScale());  // frame + caption grow with the slot
+    slot.setScale(hotbarScale_ / kInventoryScale);  // frame + caption grow with the slot (relative to the base cell, so --icon-scale grows them too)
     slot.setStyleClass("hotbar_slot");  // C9 2026-11-12 (JD): own outline class; D9: #8A2EFF, 3 px
     // 2026-10-24 (JD): one row of 16; captions are the direct-select keys (1..9, 0), slots 11..16 are wheel-only.
     slot.setCaption(i < 9 ? std::to_string(i + 1) : i == 9 ? std::string("0") : std::string()).setData(i);
