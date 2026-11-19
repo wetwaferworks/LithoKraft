@@ -1825,7 +1825,7 @@ void cSignalSim::tickComponents(ChunkMap& w, const DirtyFn& dirty) {
   const bool all = allAwake_, fastInputs = netsValid_ && !fullPass_;
   lastTicked_ = 0;
   const bool sameTick = sameTick_;
-  compSnap_.clear(); compRecs_.clear(); compRecIdx_.clear();
+  compSnap_.clear(); compSnapVec_.clear(); compRecs_.clear(); compRecIdx_.clear(); compRecsMain_ = 0;
   // B-L1 (P3-2): iterate a SORTED key snapshot, not the unordered_map.
   // comps_ iteration order is hash order Ã¢â‚¬â€ it leaks into externally
   // visible ordering: compNext's apply order below is the order sounds_
@@ -2035,10 +2035,15 @@ void cSignalSim::tickComponents(ChunkMap& w, const DirtyFn& dirty) {
       if (kTable) compOutOfRange_ += shardOor_[i];
       for (const auto& [wk, wd] : shardWake_[i]) wakeSched(wk, wd);
       for (const JammerZone& jz : shardJammers_[i]) jammers_.publish(jz);  // bug hunt #13: serial publish, shard order = key order
-      if (sameTick) for (const auto& [sk, ss] : shardSnap_[i]) compSnap_.insert_or_assign(sk, ss);
+      if (sameTick) for (auto& e : shardSnap_[i]) compSnapVec_.push_back(std::move(e));  // perf 2026-11-18: keys unique per pass; was a map insert (copy) per component
     }
   }
 
+  // perf 2026-11-18: the sharded snapshots arrive in ascending key order; if that ever fails, fall back to the map.
+  if (std::adjacent_find(compSnapVec_.begin(), compSnapVec_.end(), [](const auto& a, const auto& b) { return a.first >= b.first; }) != compSnapVec_.end()) {
+    for (auto& e : compSnapVec_) compSnap_.insert_or_assign(e.first, std::move(e.second));
+    compSnapVec_.clear();
+  }
   for (const auto& [k, cp, step] : compNext) {
     ComponentMemory& m = cp->mem;
     // SW-H2 defense-in-depth at the store point: clamp TO kMaxSignal (see history).
@@ -2051,8 +2056,15 @@ void cSignalSim::tickComponents(ChunkMap& w, const DirtyFn& dirty) {
     int x, y, z; unpackPos(k, x, y, z);
     // PlayL2 #8: branchless-ish state publish (only write when bits differ).
     if (w.getState(x, y, z) != step.state) { w.setState(x, y, z, step.state); dirty(x, y, z); }
-    compRecIdx_.emplace(k, compRecs_.size());
     compRecs_.push_back(CompRec{k, cp, step, o0, o20, p0, blockRegistry().def(w.get(x, y, z)).role == SimRole::cSignalTransmittor});  // PlayM: sounds / radio / wake / Option A deferred to hsFinalizeComponents
+  }
+  // perf 2026-11-18: compNext is in ascending key order (sorted iterKeys, contiguous shards merged in
+  // order), so the records are too: the settle pass binary-searches them instead of filling a hash
+  // map with one node per ticked component per tick. Should the order ever not hold, index them as before.
+  compRecsMain_ = compRecs_.size();
+  if (std::adjacent_find(compRecs_.begin(), compRecs_.end(), [](const CompRec& a, const CompRec& b) { return a.k >= b.k; }) != compRecs_.end()) {
+    for (size_t i = 0; i < compRecs_.size(); ++i) compRecIdx_.emplace(compRecs_[i].k, i);
+    compRecsMain_ = 0;
   }
 }
 
@@ -2086,7 +2098,10 @@ void cSignalSim::hsFinalizeComponents() {
   // (= the pre-PlayM apply order), so sounds / radio publish order stay deterministic.
   const auto z0 = std::chrono::steady_clock::now();
   const bool wakeOn = wakeList_ && compTableOn(), kOptA = optionAOn();
-  std::sort(compRecs_.begin(), compRecs_.end(), [](const CompRec& a, const CompRec& b) { return a.k < b.k; });
+  // perf 2026-11-18: keys are unique, so the sorted order is unique; skip the sort when already ascending
+  // (every tick without settle-appended records).
+  if (std::adjacent_find(compRecs_.begin(), compRecs_.end(), [](const CompRec& a, const CompRec& b) { return a.k >= b.k; }) != compRecs_.end())
+    std::sort(compRecs_.begin(), compRecs_.end(), [](const CompRec& a, const CompRec& b) { return a.k < b.k; });
   for (const CompRec& r : compRecs_) {
     const ComponentMemory& m = r.c->mem;
     int x, y, z; unpackPos(r.k, x, y, z);
@@ -2112,12 +2127,19 @@ void cSignalSim::hsFinalizeComponents() {
     if (r.tx && m.out > 0 && m.channel >= 1 && m.channel <= radioChannelsUnlocked() && !jammers_.jammed(x, y, z, m.channel))
       radio_.publish(RadioBroadcast{x, y, z, dim_, m.channel, m.out, m.out2, kTransmittorPower});
   }
-  compRecs_.clear(); compRecIdx_.clear(); compSnap_.clear();
+  compRecs_.clear(); compRecIdx_.clear(); compSnap_.clear(); compSnapVec_.clear(); compRecsMain_ = 0;
   if (kOptA && compTable_) compTable_->commit();
   if (epOn()) phase_.finalize += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - z0).count();
 }
 
 bool cSignalSim::envSameTick() { return sameTickOn(); }
+
+cSignalSim::CompSnap* cSignalSim::findCompSnap(int64_t k) {  // perf 2026-11-18
+  const auto it = std::lower_bound(compSnapVec_.begin(), compSnapVec_.end(), k, [](const std::pair<int64_t, CompSnap>& a, int64_t key) { return a.first < key; });
+  if (it != compSnapVec_.end() && it->first == k) return &it->second;
+  const auto mit = compSnap_.find(k);
+  return mit == compSnap_.end() ? nullptr : &mit->second;
+}
 
 void cSignalSim::hsSettle(ChunkMap& w, const DirtyFn& dirty) {
   const auto settleT0 = std::chrono::steady_clock::now();  // PlayK fix 1: handshake settle split
@@ -2215,12 +2237,12 @@ void cSignalSim::hsSettle(ChunkMap& w, const DirtyFn& dirty) {
     litholattice::TickRate rate = c.rate;
     if (!classRates_.empty()) if (const auto rit = classRates_.find(bid); rit != classRates_.end()) rate = rit->second;  // TPS: empty map (shipped content) skips the per-candidate hash find
       if (rate.divide > 1 && (tickNo_ % rate.divide) != uint64_t(ratePhaseFor(k, rate.divide))) continue;  // not its phase tick: holds
-      auto sit = compSnap_.find(k);
-      if (sit == compSnap_.end()) sit = compSnap_.emplace(k, CompSnap{c.mem, w.getState(x, y, z)}).first;  // slept in pass 0: state is pre-tick
+      CompSnap* snap = findCompSnap(k);
+      if (!snap) snap = &compSnap_.emplace(k, CompSnap{c.mem, w.getState(x, y, z)}).first->second;  // slept in pass 0: state is pre-tick
       ComponentInputs in;
       gatherInputs(w, k, c, x, y, z, fastInputs, false, in);
-      ComponentMemory mem = sit->second.mem;
-      CellState cur = sit->second.state;
+      ComponentMemory mem = snap->mem;
+      CellState cur = snap->state;
       ComponentStep step{};
       // TPS (2026-11-06): the main pass's Thresholdor hot specialization is textually
       // identical to cThresholdor::tick, which ignores ComponentMemory entirely, so running
@@ -2249,11 +2271,16 @@ void cSignalSim::hsSettle(ChunkMap& w, const DirtyFn& dirty) {
       if (outChanged) newSrc.push_back(r.k);
       int x, y, z; unpackPos(r.k, x, y, z);
       if (w.getState(x, y, z) != r.step.state) { w.setState(x, y, z, r.step.state); dirty(x, y, z); }
-      if (const auto ri = compRecIdx_.find(r.k); ri != compRecIdx_.end()) compRecs_[ri->second].step = r.step;
+      CompRec* rec = nullptr;  // perf 2026-11-18: sorted main records first, then settle-appended ones
+      if (const auto me = compRecs_.begin() + std::ptrdiff_t(compRecsMain_),
+                     lb = std::lower_bound(compRecs_.begin(), me, r.k, [](const CompRec& a, int64_t key) { return a.k < key; });
+          lb != me && lb->k == r.k) rec = &*lb;
+      else if (const auto ri = compRecIdx_.find(r.k); ri != compRecIdx_.end()) rec = &compRecs_[ri->second];
+      if (rec) rec->step = r.step;
       else {
-        const auto sn = compSnap_.find(r.k);
+        const CompSnap* sn = findCompSnap(r.k);
         compRecIdx_.emplace(r.k, compRecs_.size());
-        compRecs_.push_back(CompRec{r.k, r.c, r.step, sn->second.mem.out, sn->second.mem.out2, sn->second.mem.pulse,
+        compRecs_.push_back(CompRec{r.k, r.c, r.step, sn->mem.out, sn->mem.out2, sn->mem.pulse,
                                     blockRegistry().def(w.get(x, y, z)).role == SimRole::cSignalTransmittor});
       }
     }

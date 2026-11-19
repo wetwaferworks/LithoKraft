@@ -437,8 +437,11 @@ class cSignalSim {
   struct CompSnap { ComponentMemory mem; CellState state = 0; };
   struct CompRec { int64_t k; Comp* c; ComponentStep step; uint8_t out0, out20; bool pulse0, tx; };
   std::unordered_map<int64_t, CompSnap> compSnap_;
+  std::vector<std::pair<int64_t, CompSnap>> compSnapVec_;  // perf 2026-11-18: sharded pass-0 snapshots, strictly ascending k (moved, not re-inserted into compSnap_)
+  CompSnap* findCompSnap(int64_t k);  // perf 2026-11-18: compSnapVec_ (binary search), then compSnap_
   std::vector<CompRec> compRecs_;
   std::unordered_map<int64_t, size_t> compRecIdx_;
+  size_t compRecsMain_ = 0;  // perf 2026-11-18: compRecs_[0, compRecsMain_) is the main apply, strictly ascending k (binary-searched; compRecIdx_ indexes only settle-appended records)
   std::vector<int64_t> settleCand_;
   uint64_t settleIterTotal_ = 0, settleCapHits_ = 0;
   bool gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int z, bool fastInputs, bool publish, ComponentInputs& in,
