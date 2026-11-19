@@ -5,6 +5,7 @@
 #include "lithokraft/game/engine.h"
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <algorithm>
 #include <string>
@@ -182,10 +183,29 @@ class cGameUi {
   /// the HUD hotbar (slots, icons, selection frame, key captions, gaps and the labels above it).
   /// update() caps it so the 16-slot row always fits the window width (see hotbarScaleFor).
   static constexpr float kHotbarScale = kInventoryScale * 1.125f;
+  /// 2026-11-18 (JD: hotbar and inventory icons are somewhat hard to see):
+  /// extra multiplier on inventory/hotbar slot and icon sizes, and on the
+  /// inventory window so the bigger cells still fit. Read from LL_ICON_SCALE
+  /// or --icon-scale (default 1 keeps the current sizes). Captured once.
+  static float iconScaleMul() {
+    static const float m = [] {
+      const char* e = std::getenv("LL_ICON_SCALE");
+      if (!e || !e[0]) return 1.f;
+      char* end = nullptr;
+      const float v = std::strtof(e, &end);
+      if (end == e || v <= 0.f) return 1.f;
+      return v > 4.f ? 4.f : v;
+    }();
+    return m;
+  }
+  static float inventoryScale() { return kInventoryScale * iconScaleMul(); }
+  static float inventoryWindowScale() { return kInventoryWindowScale * iconScaleMul(); }
+  static float hotbarIconScale() { return kHotbarScale * iconScaleMul(); }
   static float hotbarScaleFor(float viewportW, float k) {
     const float rowUnits = kHotbarSlots * 40.f + (kHotbarSlots - 1) * 4.f;  // slot + gap units at scale 1
     const float fit = (viewportW - 16.f) / (k * rowUnits);
-    return fit < kHotbarScale ? fit : kHotbarScale;
+    const float want = hotbarIconScale();
+    return fit < want ? fit : want;
   }
   static int effectiveGuiScale(int pref, float w, float h) {
     auto fit = [w, h](float rw, float rh) { const int a = int(w / rw), b = int(h / rh); return a < b ? a : b; };
@@ -234,7 +254,7 @@ class cGameUi {
   ui::cUiRoot ui_;
   float scale_ = 0;  // HUD scale the widgets were built for (0 = not built)
   ui::cWidget* hud_ = nullptr;
-  float hotbarScale_ = kHotbarScale;  ///< kHotbarScale capped to the window (hotbarScaleFor)
+  float hotbarScale_ = 0;  ///< hotbarIconScale() capped to the window (hotbarScaleFor); filled in update()
   ui::cPanel* debugPanel_ = nullptr;
   ui::cLabel* debugText_ = nullptr;
   ui::cLabel* tickText_ = nullptr;       ///< 2026-10-31 (JD): tick stability line (coloured)

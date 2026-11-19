@@ -1167,6 +1167,13 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--frame-dump") && i + 1 < argc) g_frameDumpDir = argv[++i];  // showcase video: DIR/frames.mp4 via ffmpeg (LL_FFMPEG or PATH)
     else if (!std::strcmp(argv[i], "--frame-hash") && i + 1 < argc) g_frameHashDir = argv[++i];  // tick-paced hashes.txt + frame_NNNN.rgb
     else if (!std::strcmp(argv[i], "--ui-shot") && i + 1 < argc) uiShot = argv[++i];  // Cortana 2026-10-16
+    else if (!std::strcmp(argv[i], "--icon-scale") && i + 1 < argc) {  // 2026-11-18 (JD): hotbar + inventory icon/slot multiplier; also LL_ICON_SCALE
+#if defined(_WIN32) && !defined(__wasm__)
+      _putenv_s("LL_ICON_SCALE", argv[++i]);
+#else
+      setenv("LL_ICON_SCALE", argv[++i], 1);
+#endif
+    }
     else if (!std::strcmp(argv[i], "--ui-view") && i + 1 < argc) uiView = argv[++i];
     else if (!std::strcmp(argv[i], "--verify-mesh")) litholattice::setMeshVerify(true);  // Cortana 2026-10-15 1345
     else if (!std::strcmp(argv[i], "--no-verify")) {
@@ -1269,7 +1276,7 @@ int main(int argc, char** argv) {
     else {
       std::printf("usage: LithoKraft [--version] [--selftest] [--dim wafer|organic] [--size chunks] "
                   "[--tps 32|64|128|256|512] [--tps-unlock (debug: --tps up to 8192, powers of 2)] [--no-euv] [--radius chunks] [--render-threads 1|2|4|8|16|32|64] [--sw-scale 0.5|0.75|1.0] [--seconds s] [--vsync] [--display windowed|maximized|borderless|fullscreen] [--monitor N] [--resolution WxH] [--refresh Hz] [--log file] "
-                  "[--pack pack_64|pack_32] [--resource-pack dir]... [--scripts source|exe|dir] [--mute] [--renderer software|gl33|vulkan] [--aa off|fxaa|ssaa2x] [--bench seconds] [--bench-path orbit|stream|flyover|walk|still] [--showcase wafer] [--frame-dump dir] [--frame-hash dir] [--bench-scene default|circuits|display|framebuffer|redirector|wall-pixel|pattern-wall|sawtooth|wire-torture|litho|litho-wired|testworld] [--test-world [--rom-screen 32|64]] [--test-world-examples] [--flat-lab] [--bolt-lab] [--component-test] [--pchie-maze file] [--spawn name] [--capture] [--scene-size n] [--scene-rows 1-64 (wall-pixel <= 16, sawtooth)] [--pattern checkers|circles (pattern-wall)] [--screen-orient flat|vertical] [--perf-headless [json]] [--soak minutes] [--bench-json file] [--stream-bench [file.json]] [--det-budget] [--ui-shot file.png [--ui-view hud|menu|settings|pause|inventory]] [--present fifo|mailbox|immediate] [--save-dir dir] [--no-save] [--verify-mesh] [--no-verify] [--mcp-stdio] "
+                  "[--pack pack_64|pack_32] [--resource-pack dir]... [--scripts source|exe|dir] [--mute] [--renderer software|gl33|vulkan] [--aa off|fxaa|ssaa2x] [--bench seconds] [--bench-path orbit|stream|flyover|walk|still] [--showcase wafer] [--frame-dump dir] [--frame-hash dir] [--bench-scene default|circuits|display|framebuffer|redirector|wall-pixel|pattern-wall|sawtooth|wire-torture|litho|litho-wired|testworld] [--test-world [--rom-screen 32|64]] [--test-world-examples] [--flat-lab] [--bolt-lab] [--component-test] [--pchie-maze file] [--spawn name] [--capture] [--scene-size n] [--scene-rows 1-64 (wall-pixel <= 16, sawtooth)] [--pattern checkers|circles (pattern-wall)] [--screen-orient flat|vertical] [--perf-headless [json]] [--soak minutes] [--bench-json file] [--stream-bench [file.json]] [--det-budget] [--ui-shot file.png [--ui-view hud|menu|settings|pause|inventory]] [--icon-scale 1|1.25|1.5|2] [--present fifo|mailbox|immediate] [--save-dir dir] [--no-save] [--verify-mesh] [--no-verify] [--mcp-stdio] "
                   "[--vk-validation] [--vk-arena host|device|rebar] [--gl-arena on|off] [--handshake-workers n] [--stub-models] [--seed n] [--cities on|off] [--noise-preview graph.json [--preview-out f.png] "
                   "[--preview-output name] [--preview-size px] [--preview-scale blocks/px] [--preview-y y]]\n");
       return 0;

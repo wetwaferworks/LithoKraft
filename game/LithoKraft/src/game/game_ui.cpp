@@ -139,7 +139,7 @@ void cGameUi::rebuildHud() {
   bar.setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -6 * k}));
   for (int i = 0; i < kHotbarSlots; ++i) {
     ui::cSlot& slot = bar.add<ui::cSlot>(ui::Vec2{40 * k * hotbarScale_, 40 * k * hotbarScale_});  // kHotbarScale (JD 2026-10-25)
-    slot.setScale(hotbarScale_ / kInventoryScale);  // frame + caption grow with the slot
+    slot.setScale(hotbarScale_ / inventoryScale());  // frame + caption grow with the slot
     slot.setStyleClass("hotbar_slot");  // C9 2026-11-12 (JD): own outline class; D9: #8A2EFF, 3 px
     // 2026-10-24 (JD): one row of 16; captions are the direct-select keys (1..9, 0), slots 11..16 are wheel-only.
     slot.setCaption(i < 9 ? std::to_string(i + 1) : i == 9 ? std::string("0") : std::string()).setData(i);
@@ -170,7 +170,7 @@ void cGameUi::rebuildHud() {
   // Position comes from the facade's polled pointer at the tail of
   // update(); the cell size matches a creative-main cell at this
   // build scale (40 * k * kInventoryScale).
-  cursorCell_ = 40 * k * kInventoryScale;
+  cursorCell_ = 40 * k * inventoryScale();
   cursorHost_ = &hud_->add<ui::cWidget>();
   cursorHost_->setId("cursor-stack");
   cursorHost_->setDynamicSurface(true);
@@ -282,7 +282,7 @@ void cGameUi::rebuildCreativePalette() {
   const bool hadRect = dlgW && dlgW->rect().w > 0;
   const lithogui::Rect dlgRect = dlgW ? dlgW->rect() : lithogui::Rect{};
   const float k = std::max(1.f, s());
-  const float cell = 40 * k * kInventoryScale;
+  const float cell = 40 * k * inventoryScale();
   const int cols = 9;  // the mock's palette density (was 7: sparser than approved)
   static const char* kTabNames[5] = {"Construction", "Equipment", "Items", "Nature", "All"};
   for (int t = 0; t < 5; ++t)
@@ -401,8 +401,8 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
   carry_.clear();
   clearCursorDisplay();  // a screen always opens empty-handed (plan 5.2: the game's close chain guarantees the truth; the display follows)
   const float k = std::max(1.f, s());
-  const float invK = k * kInventoryWindowScale;  // 2026-11-11 (JD): +25% inventory window design size
-  const float cell = 40 * k * kInventoryScale;  // nominal cell (fit grids solve their real cell from their sub-frame)
+  const float invK = k * inventoryWindowScale();  // 2026-11-11 (JD): +25% inventory window design size; 2026-11-18 also LL_ICON_SCALE
+  const float cell = 40 * k * inventoryScale();  // nominal cell (fit grids solve their real cell from their sub-frame)
   // 2026-11-09 next-build-2 (Item 4): the COMBINED CREATIVE SCREEN (see
   // the header note). P2b-1 honesty carried forward: the palette half
   // GIVES full stacks into the player's real inventory (the same store
