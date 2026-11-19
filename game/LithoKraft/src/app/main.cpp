@@ -1621,24 +1621,46 @@ int main(int argc, char** argv) {
     const bool ded = dedLayout && (dedLayout[0] == '6' || dedLayout[0] == '8');
     std::unique_ptr<cJobPool> dedPool;
     const litholattice::ThreadBudget& tbud = litholattice::cThreadCensus::instance().budget();
-    if (ded && tbud.meshDedicated > 0) {
-      dedPool = std::make_unique<cJobPool>(tbud.meshDedicated);
-      poolWorkers = tbud.meshDedicated;
+    // Chunk loading 2026-11-19 (JD: D9 is the reference). Two fixes to the t46u sizing:
+    //  (1) GPU renderers (gl33 / Vulkan) never spawn the software raster bands, so the census
+    //      slots planned for them go to gen/mesh instead (Vulkan threeway keeps 1 for its
+    //      executor). TheWorkstation (12): 4 mesh + 4 raster slots -> 8 mesh on gl33, 7 on Vulkan.
+    //  (2) Never fewer than D9's 2 dedicated workers. With 0 (TheReefs: render-side budget 1)
+    //      no dedPool was made and `*dedPool` below dereferenced a null unique_ptr (UB): the
+    //      view ended up with no backing pool and ran every gen/mesh/load job inline on the
+    //      game thread (fps ~9-40 while streaming). Small hosts oversubscribe by up to 2
+    //      background workers here, exactly as D9 did; they sleep when nothing streams.
+    // Scheduling only: no locks added, no simulation or hash effect.
+    const bool gpuRenderer = display.software == nullptr;
+    const bool vkThreeway = gpuRenderer && litholattice::threeway::enabled() && std::string(renderer->name()) == "Vulkan";
+    const unsigned rasterSlotsFree = gpuRenderer ? (tbud.renderSpawned > (vkThreeway ? 1u : 0u) ? tbud.renderSpawned - (vkThreeway ? 1u : 0u) : 0u) : 0u;
+    const unsigned meshFloor = std::min(2u, litholattice::kMaxPoolWorkers);
+    const unsigned meshWorkers = std::min(litholattice::kMaxPoolWorkers, std::max(meshFloor, tbud.meshDedicated + rasterSlotsFree));
+    if (ded && meshWorkers > 0) {
+      dedPool = std::make_unique<cJobPool>(meshWorkers);
+      poolWorkers = meshWorkers;
+      logInfo("threads: chunk loading: %u gen/mesh workers = census mesh %u + %u unused raster slots (%s renderer)%s",
+              meshWorkers, tbud.meshDedicated, rasterSlotsFree, gpuRenderer ? renderer->name() : "software",
+              meshWorkers > tbud.meshDedicated + rasterSlotsFree ? "; raised to the D9 floor of 2 (oversubscribed, background)" : "");
       logInfo("threads: LL_DED_LAYOUT=%c: %u dedicated mesh/vertex workers (%s), shared reserve pool %u "
               "(render-side budget %u = remaining %u, bands %u; t46u allocator)",
-              dedLayout[0], tbud.meshDedicated,
+              dedLayout[0], meshWorkers,
               dedPool->lockFree() ? "lock-free" : "LOCKED: set LL_POOL_LOCKFREE=1", tbud.pool,
               tbud.renderSideBudget, tbud.remaining, tbud.renderBands);
     }
     logInfo("%s", cThreadLayout::describe().c_str());
-    cJobPool pool(ded ? *dedPool : cJobPool::shared(), cJobPool::Lane::Background, poolWorkers);
+    cJobPool pool(ded && dedPool ? *dedPool : cJobPool::shared(), cJobPool::Lane::Background, poolWorkers);
     logInfo("jobs: game job pool (gen/mesh/load) is a background view on the shared pool: up to %u at once "
             "(lend cap %u of %u shared workers; census cores %u)",
             poolWorkers, pool.lendCap(), cJobPool::shared().size(), hwCores);
     // 2026-10-26 (Archie triage, streaming hitches): at most 2 background gen/mesh jobs run at
     // once, so streaming bursts stop preempting render threads mid-frame (stream bench r8 p99
     // 40.8 -> 23.1 ms, same cols/s). LL_BG_MAX_ACTIVE=N overrides (0 = uncapped, the old way).
-    pool.setDefaultMaxActive(2);
+    // Chunk loading 2026-11-19: on a dedicated gen/mesh pool the workers hold their own census
+    // slots, so they cannot preempt render threads. Admit all of them (the 10-26 cap of 2 halved
+    // TheWorkstation's 4 dedicated workers, and the LF mesh queue that ran beside them in D9 is
+    // 0 workers under t46u). Shared-pool views keep Archie's cap of 2.
+    pool.setDefaultMaxActive(ded && dedPool ? int(poolWorkers) : 2);
     F.input = std::make_unique<cInputSystem>(loadBindings(argv[0]), inputContexts()); cInputSystem& input = *F.input;
     window->loadGamepadMappings((dataRoot(argv[0]) / "config" / "gamecontrollerdb.txt").string());  // optional
     cWindowClipboard clipboard(*window);  // UI text fields copy / paste through the OS; outlives the game
