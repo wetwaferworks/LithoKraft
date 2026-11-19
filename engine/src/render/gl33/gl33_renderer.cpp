@@ -12,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <cstdlib>
+#include <climits>
 #include <unordered_map>
 #include <string_view>
 #include "builtin_shaders.h"
@@ -934,8 +935,30 @@ class cGL33Renderer final : public IRenderer {
         // base-vertex call — which WebGL2 does not have (the reason the web
         // configuration ran with the arena off until now). Identical pixels
         // to the old pattern-EBO + BaseVertex draw.
-        glDrawElements(GL_TRIANGLES, g.indexCount, GL_UNSIGNED_INT,
-                       reinterpret_cast<const void*>(g.indexFirst * sizeof(uint32_t)));
+        if (g.quadOrder.size() == size_t(g.indexCount / 6)) {  // P-GPU2: skip back-facing direction groups
+          const Vec3 camL{(p.camPos.x - mn.x) * 16.f, (p.camPos.y - mn.y) * 16.f, (p.camPos.z - mn.z) * 16.f};
+          const uint8_t vis = dirVisibleMask(g, camL);
+          int gi = 0;
+          while (gi < 7) {
+            if (!(vis & (1u << gi))) {
+              dirQuadsSkipped_ += g.dirStart[gi + 1] - g.dirStart[gi];
+              if (dirVerifyEnabled()) auditSkipped(g, gi, mn, p.viewProj);
+              ++gi; continue;
+            }
+            int gj = gi;
+            while (gj + 1 < 7 && (vis & (1u << (gj + 1)))) ++gj;
+            const uint32_t q0 = g.dirStart[gi], q1 = g.dirStart[gj + 1];
+            if (q1 > q0) {
+              glDrawElements(GL_TRIANGLES, GLsizei((q1 - q0) * 6), GL_UNSIGNED_INT,
+                             reinterpret_cast<const void*>((g.indexFirst + size_t(q0) * 6) * sizeof(uint32_t)));
+              dirQuadsDrawn_ += q1 - q0;
+            }
+            gi = gj + 1;
+          }
+        } else {
+          glDrawElements(GL_TRIANGLES, g.indexCount, GL_UNSIGNED_INT,
+                         reinterpret_cast<const void*>(g.indexFirst * sizeof(uint32_t)));
+        }
       } else {
         glBindVertexArray(g.vao);
         glDrawElements(GL_TRIANGLES, g.indexCount, GL_UNSIGNED_INT, nullptr);
@@ -943,6 +966,12 @@ class cGL33Renderer final : public IRenderer {
       ++stats_.drawn;
     }
     }  // !megaDrew, front-to-back
+    if (static const bool dirStats = std::getenv("LL_GL_DIRSTATS") != nullptr; dirStats && ++dirStatFrames_ >= 120) {
+      logInfo("gl33 dircull: per frame %.0f k quads drawn, %.0f k skipped (back-facing groups) | audit quads %llu front-facing %llu near-plane %llu",
+              double(dirQuadsDrawn_) / dirStatFrames_ / 1000.0, double(dirQuadsSkipped_) / dirStatFrames_ / 1000.0,
+              (unsigned long long)dirAuditTris_, (unsigned long long)dirAuditFront_, (unsigned long long)dirAuditNear_);
+      dirQuadsDrawn_ = dirQuadsSkipped_ = 0; dirStatFrames_ = 0;
+    }
     if (canonOn_ && canonModeSet_ != 0) { canonModeSet_ = 0; glUniform1i(uCanonMode_, 0); }  // entities etc. use the arrays
     // PBR (BinaryQuad) meshes: drawn with chunk_pbr. The classic meshes above are
     // untouched - program selection follows the uploaded meshes (coexistence).
@@ -1149,7 +1178,16 @@ class cGL33Renderer final : public IRenderer {
                  // were built for — rebuilt whenever the vertex range moves.
                  size_t indexFirst = 0; size_t indexBuiltFirst = ~size_t(0); GLsizei indexBuiltCount = 0;
                  // M12 canonical pull mesh (LL_GL_CANON): texel range in the canonical TBO.
-                 bool canon = false; uint32_t cSlab = 0; size_t cFirst = 0, cCount = 0; GLint cFb = 0; GLsizei cVerts = 0; };
+                 bool canon = false; uint32_t cSlab = 0; size_t cFirst = 0, cCount = 0; GLint cFb = 0; GLsizei cVerts = 0;
+                 // P-GPU2 (2026-11-19, TheReefs HD 2000): arena indices grouped by face direction.
+                 // dirStart[g]..dirStart[g+1] (quads) holds group g: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z,
+                 // 5 -z (planar axis-aligned quads, classified from their own winding), 6 everything
+                 // else. dirMin/dirMax: the group's plane range in 1/16 block units (local). quadOrder:
+                 // the quad permutation (stable inside a group); empty = not grouped.
+                 uint32_t dirStart[8]{}; int32_t dirMin[6]{}; int32_t dirMax[6]{};
+                 std::vector<uint32_t> quadOrder; bool orderDirty = false;
+                 std::vector<PackedVertex> verifyVerts;  // LL_GL_DIRCULL_VERIFY=1 only: CPU copy for the skip audit
+               };
   // PBR (BinaryQuad) meshes: one VAO+VBO each (never in the arena - see uploadPbrChunkMesh).
   struct PbrGpu { GLuint vao = 0, vbo = 0; GLsizei indexCount = 0; int cx = 0, sy = 0, cz = 0; };
   void erase(int64_t key) {
@@ -1344,6 +1382,8 @@ class cGL33Renderer final : public IRenderer {
     for (int i = 0; i < 4; ++i) { g.pulseP0[i] = m.pulseP0[i]; g.pulseP1[i] = m.pulseP1[i]; g.traceP0[i] = m.traceP0[i]; g.traceP1[i] = m.traceP1[i]; }
     glBindBuffer(GL_ARRAY_BUFFER, arenaVbo_);
     glBufferSubData(GL_ARRAY_BUFFER, GLintptr(g.first * sizeof(PackedVertex)), GLsizeiptr(n * sizeof(PackedVertex)), m.verts.data());
+    groupQuadsByDirection(g, m);
+    if (dirVerifyEnabled()) g.verifyVerts = m.verts;
     buildMeshIndices(g);
   }
   // Phase 2: (re)build a mesh's rebased pattern indices whenever its vertex
@@ -1353,16 +1393,18 @@ class cGL33Renderer final : public IRenderer {
   // meshes already exist must not leave them index-less).
   void buildMeshIndices(Gpu& g) {
     if (!useArena_ || g.indexCount <= 0) return;
-    if (g.indexBuiltFirst == g.first && g.indexBuiltCount == g.indexCount) return;
+    if (g.indexBuiltFirst == g.first && g.indexBuiltCount == g.indexCount && !g.orderDirty) return;
     if (g.indexBuiltCount > 0) { freeIndexRange(g.indexFirst, size_t(g.indexBuiltCount)); g.indexBuiltCount = 0; }
+    g.orderDirty = false;
     auto firstIdx = allocIndexRange(size_t(g.indexCount));
     if (!firstIdx) { growIndexArena(size_t(g.indexCount)); firstIdx = allocIndexRange(size_t(g.indexCount)); }
     if (!firstIdx) return;
     g.indexFirst = *firstIdx;
     std::vector<uint32_t> idx(size_t(g.indexCount));
     const uint32_t quads = uint32_t(g.indexCount) / 6;
+    const bool ordered = g.quadOrder.size() == quads;  // P-GPU2: direction-grouped order
     for (uint32_t q = 0; q < quads; ++q) {
-      const uint32_t b = uint32_t(g.first) + q * 4; uint32_t* o = &idx[q * 6];
+      const uint32_t b = uint32_t(g.first) + (ordered ? g.quadOrder[q] : q) * 4; uint32_t* o = &idx[q * 6];
       o[0] = b; o[1] = b + 1; o[2] = b + 2; o[3] = b; o[4] = b + 2; o[5] = b + 3;
     }
     glBindVertexArray(arenaVao_);
@@ -1372,6 +1414,91 @@ class cGL33Renderer final : public IRenderer {
     g.indexBuiltFirst = g.first;
     g.indexBuiltCount = g.indexCount;
   }
+  // P-GPU2 (2026-11-19): sort a mesh's quads into face-direction groups (stable inside each
+  // group) so the draw can skip groups that face away from the camera. A skipped group is one
+  // whose every triangle the GPU would cull anyway (GL_CULL_FACE, GL_BACK, GL_CCW is on for the
+  // chunk pass), so the image is the same; only the vertex work goes. A quad joins an axis group
+  // only when all four corners lie on one axis plane and both triangles wind the same way.
+  static bool dirCullEnabled() { static const bool on = [] { const char* e = std::getenv("LL_GL_DIRCULL"); return !(e && e[0] == '0'); }(); return on; }
+  void groupQuadsByDirection(Gpu& g, const ChunkMesh& m) {
+    g.quadOrder.clear();
+    g.orderDirty = true;
+    const uint32_t quads = uint32_t(g.indexCount) / 6;
+    if (!dirCullEnabled() || quads == 0) return;  // ungrouped: the draw uses the original single range
+    std::vector<uint8_t>& grp = dirScratch_;
+    grp.resize(quads);
+    uint32_t count[7]{};
+    for (int a = 0; a < 6; ++a) { g.dirMin[a] = INT32_MAX; g.dirMax[a] = INT32_MIN; }
+    for (uint32_t q = 0; q < quads; ++q) {
+      const PackedVertex* v = &m.verts[size_t(q) * 4];
+      const int64_t p[4][3] = {{v[0].x, v[0].y, v[0].z}, {v[1].x, v[1].y, v[1].z}, {v[2].x, v[2].y, v[2].z}, {v[3].x, v[3].y, v[3].z}};
+      auto cross = [&](int i0, int i1, int i2, int64_t n[3]) {
+        const int64_t e1[3] = {p[i1][0] - p[i0][0], p[i1][1] - p[i0][1], p[i1][2] - p[i0][2]};
+        const int64_t e2[3] = {p[i2][0] - p[i0][0], p[i2][1] - p[i0][1], p[i2][2] - p[i0][2]};
+        n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+      };
+      int64_t na[3], nb[3];
+      cross(0, 1, 2, na); cross(0, 2, 3, nb);  // the two triangles of the shared quad pattern
+      uint8_t gi = 6;
+      for (int a = 0; a < 3 && gi == 6; ++a) {
+        const int b1 = (a + 1) % 3, b2 = (a + 2) % 3;
+        if (na[a] != 0 && na[b1] == 0 && na[b2] == 0 && nb[b1] == 0 && nb[b2] == 0 && (nb[a] == 0 || (nb[a] > 0) == (na[a] > 0)) &&
+            p[0][a] == p[1][a] && p[0][a] == p[2][a] && p[0][a] == p[3][a])
+          gi = uint8_t(a * 2 + (na[a] > 0 ? 0 : 1));
+      }
+      grp[q] = gi; ++count[gi];
+      if (gi < 6) { const int32_t pl = int32_t(p[0][gi / 2]); g.dirMin[gi] = std::min(g.dirMin[gi], pl); g.dirMax[gi] = std::max(g.dirMax[gi], pl); }
+    }
+    g.dirStart[0] = 0;
+    for (int i = 0; i < 7; ++i) g.dirStart[i + 1] = g.dirStart[i] + count[i];
+    uint32_t at[7];
+    for (int i = 0; i < 7; ++i) at[i] = g.dirStart[i];
+    g.quadOrder.resize(quads);
+    for (uint32_t q = 0; q < quads; ++q) g.quadOrder[at[grp[q]]++] = q;
+  }
+  // Which direction groups can hold a front-facing triangle for this camera (local 1/16 units).
+  // +axis group: every plane has eye <= plane -> all back-facing. One 1/16 unit of margin covers
+  // the vertex shader's 3/64 readout drop on +Y faces.
+  static bool dirVerifyEnabled() { static const bool on = std::getenv("LL_GL_DIRCULL_VERIFY") != nullptr; return on; }
+  // Audit (LL_GL_DIRCULL_VERIFY=1): every triangle of a skipped group, put through this frame's
+  // viewProj exactly as the vertex shader does (offset, 1/16 scale, readout drop) and tested with
+  // GL's own facing rule (window-space signed area, CCW front). A front-facing one is a violation.
+  void auditSkipped(const Gpu& g, int gi, const Vec3& mn, const Mat4& vp) {
+    if (g.verifyVerts.size() < size_t(g.indexCount / 6) * 4) return;
+    for (uint32_t k = g.dirStart[gi]; k < g.dirStart[gi + 1]; ++k) {
+      const PackedVertex* v = &g.verifyVerts[size_t(g.quadOrder[k]) * 4];
+      float sx[4], sy[4]; bool behind = false;
+      for (int i = 0; i < 4; ++i) {
+        float wx = float(v[i].x) / 16.f + mn.x, wy = float(v[i].y) / 16.f + mn.y, wz = float(v[i].z) / 16.f + mn.z;
+        const int mode = v[i].mode & 63;
+        if ((mode == 15 || mode == 19 || mode == 20 || mode == 21) && (v[i].faceAo & 7) == 2) wy -= 3.f / 64.f;
+        const float cx = vp.m[0] * wx + vp.m[4] * wy + vp.m[8] * wz + vp.m[12];
+        const float cy = vp.m[1] * wx + vp.m[5] * wy + vp.m[9] * wz + vp.m[13];
+        const float cw = vp.m[3] * wx + vp.m[7] * wy + vp.m[11] * wz + vp.m[15];
+        if (!(cw > 1e-6f)) { behind = true; break; }
+        sx[i] = cx / cw; sy[i] = cy / cw;
+      }
+      ++dirAuditTris_;
+      if (behind) { ++dirAuditNear_; continue; }
+      const int tri[2][3] = {{0, 1, 2}, {0, 2, 3}};
+      for (const auto& t : tri) {
+        const float area = (sx[t[1]] - sx[t[0]]) * (sy[t[2]] - sy[t[0]]) - (sx[t[2]] - sx[t[0]]) * (sy[t[1]] - sy[t[0]]);
+        if (area > 1e-7f) { ++dirAuditFront_; break; }
+      }
+    }
+  }
+  uint64_t dirAuditTris_ = 0, dirAuditFront_ = 0, dirAuditNear_ = 0;
+  static uint8_t dirVisibleMask(const Gpu& g, const Vec3& camLocal16) {
+    uint8_t mask = 0x40;  // group 6 always
+    const float c[3] = {camLocal16.x, camLocal16.y, camLocal16.z};
+    for (int a = 0; a < 3; ++a) {
+      if (g.dirStart[a * 2 + 1] > g.dirStart[a * 2] && !(c[a] < float(g.dirMin[a * 2]) - 1.f)) mask |= uint8_t(1u << (a * 2));
+      if (g.dirStart[a * 2 + 2] > g.dirStart[a * 2 + 1] && !(c[a] > float(g.dirMax[a * 2 + 1]) + 1.f)) mask |= uint8_t(1u << (a * 2 + 1));
+    }
+    return mask;
+  }
+  std::vector<uint8_t> dirScratch_;
+  uint64_t dirQuadsDrawn_ = 0, dirQuadsSkipped_ = 0; uint32_t dirStatFrames_ = 0;
   bool useArena_ = true;
   GLuint arenaVao_ = 0, arenaVbo_ = 0;
   size_t arenaVerts_ = 0;
