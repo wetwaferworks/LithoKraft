@@ -264,6 +264,8 @@ class cJobPool {
   /// Jobs that ended with an exception since the pool was created.
   uint64_t failedJobs() const { return failed_.load(std::memory_order_relaxed) + (lf_ ? lf_->failedJobs() : 0); }
   bool lockFree() const { return lf_ != nullptr; }
+  /// P-TH1: longest idle sleep for this pool's own workers (lock-free pools; no-op otherwise).
+  void setIdleSleepCap(std::chrono::microseconds cap) { if (lf_) lf_->setIdleSleepCap(cap); }
 
  private:
   // ---- view (P4) ----

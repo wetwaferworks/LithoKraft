@@ -1651,6 +1651,15 @@ int main(int argc, char** argv) {
     if (ded && meshWorkers > 0) {
       dedPool = std::make_unique<cJobPool>(meshWorkers);
       poolWorkers = meshWorkers;
+      // P-TH1 (2026-11-19): the dedicated gen/mesh workers idle between chunk-load bursts; let their
+      // idle sleep grow to 2 ms (was a flat 100 us: ~6000 wakes/s per worker on TheReefs). Wake
+      // latency for the first job after a long idle is <= 2 ms; busy workers never sleep.
+      // LL_MESH_IDLE_CAP_US overrides (100 = old behaviour). Scheduling only: no data path changes.
+      {
+        const char* e = std::getenv("LL_MESH_IDLE_CAP_US");
+        const long cap = e ? std::strtol(e, nullptr, 10) : 2000;
+        dedPool->setIdleSleepCap(std::chrono::microseconds(cap > 0 ? cap : 100));
+      }
       logInfo("threads: chunk loading: %u gen/mesh workers = census mesh %u + %u unused raster slots (%s renderer)%s",
               meshWorkers, tbud.meshDedicated, rasterSlotsFree, gpuRenderer ? renderer->name() : "software",
               meshWorkers > tbud.meshDedicated + rasterSlotsFree ? "; raised to the D9 floor of 2 (oversubscribed, background)" : "");

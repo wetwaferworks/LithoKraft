@@ -30,11 +30,23 @@ class cIdleBackoff {
     if (now - t0_ < kYieldWindow) { std::this_thread::yield(); return; }
     std::this_thread::sleep_for(kSleep);
   }
+  // P-TH1 (2026-11-19, TheReefs 2C/4T): same tiers, but the sleep tier doubles from kSleep up to
+  // `cap` while the idle stretch lasts (a background pool idle between chunk-load bursts woke
+  // ~6000x/s per worker at a flat 100 us). cap <= kSleep is exactly pause().
+  void pause(std::chrono::microseconds cap) {
+    if (cap <= kSleep || n_ < kSpins) { pause(); return; }
+    const auto now = std::chrono::steady_clock::now();
+    if (n_ == kSpins) { t0_ = now; ++n_; sleep_ = kSleep; }
+    if (now - t0_ < kYieldWindow) { std::this_thread::yield(); return; }
+    std::this_thread::sleep_for(sleep_);
+    sleep_ = std::min(cap, sleep_ * 2);
+  }
   void reset() { n_ = 0; }
 
  private:
   unsigned n_ = 0;
   std::chrono::steady_clock::time_point t0_{};
+  std::chrono::microseconds sleep_{kSleep};
 };
 
 /// Re-check `done()` with cIdleBackoff until it returns true.

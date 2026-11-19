@@ -61,6 +61,8 @@ class cLockFreePool {
     for (unsigned i = 0; i < n; ++i)
       workers_[i]->thread = std::thread([this, i, threadInit] { char nm[16]; std::snprintf(nm, sizeof nm, "lk-lfpool-%u", unsigned(i)); ::litholattice::setCurrentThreadName(nm); if (threadInit) threadInit(); run(i); });
   }
+  /// P-TH1: longest idle sleep for this pool's workers (wake latency after a long idle stretch).
+  void setIdleSleepCap(std::chrono::microseconds cap) { idleCapUs_.store(uint32_t(std::max<int64_t>(1, cap.count())), std::memory_order_relaxed); }
   ~cLockFreePool() {
     stop_.store(true, std::memory_order_release);
     wake(true);
@@ -193,7 +195,11 @@ class cLockFreePool {
       if (changed) continue;
       sleepers_.fetch_add(1, std::memory_order_acq_rel);
       const uint64_t idle0 = readout_ ? cThreadReadout::nowNs() : 0;
-      lkIdleWaitUntil([&] { return gen_.load(std::memory_order_acquire) != g || stop_.load(std::memory_order_acquire); });  // t46u 5b
+      {  // t46u 5b; P-TH1: the sleep tier may grow to idleCapUs_ (default 100 us = unchanged)
+        cIdleBackoff b;
+        const std::chrono::microseconds cap{idleCapUs_.load(std::memory_order_relaxed)};
+        while (!(gen_.load(std::memory_order_acquire) != g || stop_.load(std::memory_order_acquire))) b.pause(cap);
+      }
       if (readout_) readout_->idle(self, cThreadReadout::nowNs() - idle0);
       sleepers_.fetch_sub(1, std::memory_order_acq_rel);
     }
@@ -223,6 +229,7 @@ class cLockFreePool {
   std::atomic<unsigned> lendCap_{1};
   alignas(64) std::atomic<size_t> rr_{0};  // t46u item 5: every submitter bumps it; keep it off the bg counters' line
   std::atomic<bool> stop_{false};
+  std::atomic<uint32_t> idleCapUs_{100};  // P-TH1: cIdleBackoff::kSleep = the old flat sleep
   std::atomic<uint64_t> failed_{0}, steals_{0};
   std::unique_ptr<cThreadReadout> readout_;  // LL_THREAD_READOUT=1 only; null otherwise
 };
