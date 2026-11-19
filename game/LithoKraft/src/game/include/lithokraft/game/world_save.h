@@ -150,6 +150,13 @@ class cWorldSave {
   /// runs on the tick thread, so the game thread never reads the sim's component memory.
   size_t saveColumns(const std::string& dim, const std::vector<const ChunkColumn*>& cols,
                      const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait);
+  /// 2026-11-19 async save-on-evict: the same save (same name-table gate, table/metadata first, same copies)
+  /// with wait=false; `flushed` turns 1 once every region of this dimension (this save's records included)
+  /// is flushed to disk, 2 when a region flush failed (records kept pending for retry). Only after 1 may
+  /// the caller drop the columns it saved here, and only if they did not change since this call.
+  size_t saveColumnsAsync(const std::string& dim, const std::vector<const ChunkColumn*>& cols,
+                          const std::map<uint64_t, std::vector<uint8_t>>& signalState,
+                          std::shared_ptr<std::atomic<int>> flushed);
   /// Outcome of the most recent saveDimension: false when the save was
   /// refused (fail-closed name table), the table/metadata write failed, or —
   /// for wait=true — a region flush failed (SV-H1). For wait=false, region
@@ -252,7 +259,8 @@ class cWorldSave {
  private:
   size_t commitLf(cWorldSnapshot& snap, bool wait);
   size_t saveColumnsLf(const std::string& dim, const std::vector<const ChunkColumn*>& cols,
-                       const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait);
+                       const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait,
+                       std::shared_ptr<std::atomic<int>> flushed = nullptr);
   int loadDimensionLf(const std::string& dim, ChunkMap& world, std::vector<uint8_t>& signalState);
   LoadedColumn loadColumnLf(const std::string& dim, int cx, int cz);
   storage::cLfWorldStore& lfStore(const std::string& dim);

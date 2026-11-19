@@ -1150,6 +1150,23 @@ void Game::setBenchCamera(float t) {
     benchCam_ = player_.pos;
     return;
   }
+  if (benchPath_ == "tour") {
+    // 2026-11-19 (JD's TheReefs play bar): a 2-minute play-like tour. 9 blocks/s along a slow left curve
+    // (one loop ~105 s, radius ~150 blocks, so the play streamer loads and evicts), a quick 180-degree
+    // look-back every 10 s, and alternating 20 s walking (eye height) / 20 s flying (+18). Bench only.
+    const float w = 0.06f, R = 9.f / w, h = w * t;
+    const float u = std::fmod(t, 40.f);
+    const float fly = std::clamp(u < 20.f ? (u < 2.f ? 0.f : 0.f) : std::min(1.f, (u - 20.f) / 2.f), 0.f, 1.f) * (u >= 38.f ? (40.f - u) / 2.f : 1.f);
+    player_.pos = {benchCenter_.x + R * std::sin(h), benchCenter_.y + 0.2f + 18.f * fly, benchCenter_.z + R * (1.f - std::cos(h))};
+    const float lu = std::fmod(t, 10.f), look = lu < 0.5f ? lu / 0.5f : (lu < 1.5f ? 1.f : (lu < 2.f ? (2.f - lu) / 0.5f : 0.f));
+    player_.yaw = -h + 3.14159265f * look; player_.pitch = fly > 0.5f ? -0.3f : -0.08f;
+    locoPlace(sim_, locomotion_, player_.pos);
+    if (menuState_ != MenuState::Playing) { menuState_ = MenuState::Playing; showHud_ = true; }  // in play, sim running (like "live")
+    static int lastLog = -1;
+    if (int(t / 10.f) != lastLog) { lastLog = int(t / 10.f); logInfo("bench tour: t=%.1f pos %.1f,%.1f,%.1f yaw %.2f fly %.2f", t, player_.pos.x, player_.pos.y, player_.pos.z, player_.yaw, fly); }
+    benchCam_ = player_.pos;
+    return;
+  }
   if (benchPath_ == "sprint") {  // T2/T3: from the spawn along +x at 60 blocks/s, 30 up (~4 chunk borders/s); the play streamer follows
     player_.pos = {benchCenter_.x + 60.f * t, benchCenter_.y + 30.f, benchCenter_.z};
     player_.yaw = 0.f; player_.pitch = -0.25f;
@@ -2047,6 +2064,10 @@ bool Game::switchDimension(const std::string& id) {
 
 bool Game::saveWorld(const char* reason, bool wait, bool allowAsync) {
   if (!save_ || !sim_ || !active_) return false;
+  // 2026-11-19: one committer. An async save-on-evict batch writes the name table / level.json on the save
+  // FIFO; let it land before this save writes the same files (bounded: one batch, ~0.2 s).
+  if (evictSave_.flushed && evictSave_.flushed->load(std::memory_order_acquire) == 0)
+    litholattice::storage::cLfWorldStore::waitFlag(*evictSave_.flushed);
   {  // P-6 (JD: dropped items are saved as entities). Small file, written on the game thread.
     std::string ierr;
     if (!saveDroppedItems(&ierr)) logError("save (%s): dropped items not written: %s", reason, ierr.c_str());
@@ -2990,6 +3011,10 @@ void Game::retireColumnMeshes(int cx, int cz, bool force) {
 
 void Game::evictFarColumns() {
   if (!streamer_ || !sim_ || !active_) return;
+  const auto tEvict0 = std::chrono::steady_clock::now();
+  // LL_EVICT_SAVE_SYNC=1: the old per-column synchronous save-on-evict (A/B only).
+  static const bool syncEvictSave = [] { const char* e = std::getenv("LL_EVICT_SAVE_SYNC"); return e && e[0] == '1'; }();
+  double evSaveMs = 0; size_t evSaved = 0, evQueued = 0, evAsyncDropped = 0;
   demoteFarColumns();  // Q12 (LL_FAR_DEMOTE, default off)
   const int pcx = int(std::floor(player_.pos.x / 16)), pcz = int(std::floor(player_.pos.z / 16));
   std::vector<uint64_t> residentKeys;
@@ -3047,6 +3072,19 @@ void Game::evictFarColumns() {
   cSignalSim& signal = static_cast<cSignalWorldSim&>(sim_->simulation()).signal();
   size_t evicted = 0;
   signalInit_.prune(*sim_);
+  // 2026-11-19 async save-on-evict. Every needs-save column used to cost a synchronous saveColumns(wait=true):
+  // name table + level.json rewrite (with backup rotation) and a full region rewrite + fsync, 4x per pump,
+  // 300-880 ms on TheReefs' flat lab. Now they are saved as ONE batch with wait=false and stay resident;
+  // a later pump drops them once that save is flushed (state 1) and only if unchanged since (generation).
+  // A failed flush (2) drops the ticket and the columns stay resident to be saved again. Same data, same
+  // fail-closed gates, no locks; only the eviction moves a few pumps later.
+  const int ticketState = evictSave_.flushed ? evictSave_.flushed->load(std::memory_order_acquire) : -1;
+  if (ticketState == 2) {
+    logError("stream: async save-on-evict flush failed for %zu column(s) (%s); they stay resident and save again",
+             evictSave_.gen.size(), "region records kept pending for retry");
+  }
+  std::vector<const ChunkColumn*> saveBatch;
+  std::unordered_map<uint64_t, uint64_t> saveBatchGen;
   for (uint64_t key : candidates) {
     const int cx = int(int32_t(key >> 32)), cz = int(int32_t(key & 0xffffffffu));
     ChunkColumn* col = active_->chunks.column(cx, cz);
@@ -3071,16 +3109,29 @@ void Game::evictFarColumns() {
         continue;
       }
       if (saver_.busy()) continue;  // 2026-10-31: an async save is committing (one committer); evict next pass
+      if (!syncEvictSave) {
+        if (col->edgeShell) continue;  // never saved (Q12); same outcome as the sync path: stays resident
+        if (ticketState == 1) {
+          const auto it = evictSave_.gen.find(key);
+          if (it != evictSave_.gen.end() && it->second == col->generation) { ++evAsyncDropped; goto evictNow; }  // saved, flushed, unchanged
+        }
+        if (ticketState == 0) continue;  // a batch is in flight: wait for it
+        saveBatch.push_back(col); saveBatchGen.emplace(key, col->generation);
+        continue;  // saved below as one batch; evicted on a later pump
+      }
       // saveColumns exports the column's SGNL state from the live sim
       // inside the call â€” strictly BEFORE the unscan below.
       advanceWorldClock();  // Cortana 2026-10-16 review fix: level.json carries the current clock
       save_->setWorldClock(worldClock_.tick, worldClock_.time);
+      const auto tSave = std::chrono::steady_clock::now();
       const size_t saved = save_->saveColumns(active_->id, {col}, signalExport, /*wait=*/true);  // 6b-4a: tick-side export
+      evSaveMs += pumpMsSince(tSave); ++evSaved;
       if (saved != 1 || !save_->lastSaveOk()) {
         logError("stream: column %d,%d NOT evicted: save-on-evict failed (%s)", cx, cz, save_->lastSaveError().c_str());
         continue;
       }
     }
+  evictNow:
     postColumnSignalDrop(*sim_, signal, cx, cz);  // drop sim indexes (ghost-component guard), tick side (6b-3b)
     retireColumnMeshes(cx, cz);        // meshes die with their column
     viewGate_.forget(cx, cz);          // Archie Phase 1
@@ -3095,11 +3146,27 @@ void Game::evictFarColumns() {
     farPromoteAsked_.erase(key);       // Q12
     ++evicted;
   }
+  if (ticketState == 1 || ticketState == 2) evictSave_ = EvictSaveTicket{};  // consumed (unchanged leftovers re-save if still candidates)
+  if (!saveBatch.empty() && !evictSave_.flushed) {
+    const auto tSave = std::chrono::steady_clock::now();
+    advanceWorldClock();  // as the sync path: level.json carries the current clock
+    save_->setWorldClock(worldClock_.tick, worldClock_.time);
+    auto flushed = std::make_shared<std::atomic<int>>(0);
+    const size_t q = save_->saveColumnsAsync(active_->id, saveBatch, signalExport, flushed);  // copies taken now, under the hold
+    evSaveMs += pumpMsSince(tSave);
+    if (q != saveBatch.size() || !save_->lastSaveOk())
+      logError("stream: %zu column(s) NOT evicted: save-on-evict refused (%s)", saveBatch.size(), save_->lastSaveError().c_str());
+    else { evictSave_.flushed = std::move(flushed); evictSave_.gen = std::move(saveBatchGen); evQueued = q; }
+  }
   chunkColumns_ = active_->chunks.columns().size();
   active_->chunks.publishDirectory();  // t46u 6b-2b: publish the new column set while still holding the world
   if (simHold.owns_lock()) simHold.unlock();
   g_colsEvicted += evicted;
   if (evicted) logInfo("stream: evicted %zu far columns around chunk (%d, %d); %zu loaded", evicted, pcx, pcz, chunkColumns_);
+  const double evMs = pumpMsSince(tEvict0);
+  if (evMs > 8.0 || evQueued)
+    logInfo("evict-split: %.1f ms (save %.1f ms: %zu sync, %zu queued async, %zu dropped after flush; %zu evicted; %s)",
+            evMs, evSaveMs, evSaved, evQueued, evAsyncDropped, evicted, syncEvictSave ? "LL_EVICT_SAVE_SYNC" : "async");
 }
 
 // Q12 (Gate 1, 2026-10-31): far-column demote. Clean, signal-free, fully meshed columns beyond

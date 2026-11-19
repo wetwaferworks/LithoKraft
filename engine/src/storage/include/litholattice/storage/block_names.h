@@ -27,6 +27,8 @@ namespace litholattice::storage {
 constexpr uint32_t kBlockNamesVersion = 1;
 
 bool writeBlockNames(const std::filesystem::path& file, const cBlockReg& blocks, std::string* err);
+/// 2026-11-19: the exact bytes writeBlockNames writes (encode on the caller, write elsewhere).
+std::vector<uint8_t> encodeBlockNames(const cBlockReg& blocks);
 
 struct BlockRemap {
   std::vector<BlockId> map;     ///< saved id -> current id (identity for a legacy save)

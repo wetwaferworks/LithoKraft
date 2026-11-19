@@ -376,6 +376,61 @@ size_t cWorldSave::saveColumns(const std::string& dim, const std::vector<const C
                               const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait) {
   return saveColumnsLf(dim, cols, signalState, wait);  // t46u 6b-4a: exported by the caller (tick side)
 }
+size_t cWorldSave::saveColumnsAsync(const std::string& dim, const std::vector<const ChunkColumn*>& cols,
+                                    const std::map<uint64_t, std::vector<uint8_t>>& signalState,
+                                    std::shared_ptr<std::atomic<int>> flushed) {
+  // 2026-11-19 async save-on-evict. On the caller (game thread, under its hold): the same fail-closed
+  // name-table gate, the same SGNL filter and the same column copies as saveColumnsLf. Off the caller: the
+  // name table + level.json writes (fsync + backup rotation each, ~160 ms on TheReefs) and the region
+  // writes run as ONE job on this dimension's save FIFO, table/metadata first, regions after; nothing is
+  // put when the table/metadata write fails. Game::saveWorld waits for an in-flight batch (one committer).
+  lastSaveOk_ = true;
+  lastSaveError_.clear();
+  {
+    std::string nerr;
+    if (!storage::readStableRemap(root_ / "blocks.names", blockRegistry(), &nerr) && regionDataExists(root_, dim)) {
+      lastSaveOk_ = false;
+      lastSaveError_ = "refusing to save eviction columns in '" + dim + "': block name table unreadable and region data exists: " + nerr;
+      logError("save: %s", lastSaveError_.c_str());
+      return 0;
+    }
+  }
+  auto state = std::make_shared<std::map<uint64_t, std::vector<uint8_t>>>();
+  for (const ChunkColumn* col : cols) {
+    if (!col) continue;
+    const uint64_t key = ChunkKey::make(col->cx, col->cz);
+    if (const auto it = signalState.find(key); it != signalState.end()) state->emplace(key, it->second);
+  }
+  std::vector<std::unique_ptr<ChunkColumn>> copies;
+  for (const ChunkColumn* col : cols) {
+    if (!col || col->edgeShell) continue;  // Q12: never save a demoted shell over real data
+    auto c = std::make_unique<ChunkColumn>();
+    c->cx = col->cx; c->cz = col->cz;
+    for (size_t s = 0; s < col->subs.size(); ++s)
+      if (col->subs[s] && col->subs[s]->nonAir) c->subs[s] = std::make_unique<SubChunk>(*col->subs[s]);
+    c->materialPalette = col->materialPalette;  // interned handle: shared, not copied
+    c->cellText = col->cellText;  // 2026-10-25 Posts: panel text (PTXT payload)
+    copies.push_back(std::move(c));
+  }
+  const size_t n = copies.size();
+  if (n == 0) return 0;
+  std::vector<uint8_t> names = storage::encodeBlockNames(blockRegistry());  // registry read here, not on the I/O thread
+  auto pre = [this, names = std::move(names)]() -> bool {
+    std::string nerr;
+    if (!storage::writeFileAtomic(root_ / "blocks.names", names, &nerr)) {
+      logError("save: %s (eviction-column save refused: block name table not written)", nerr.c_str());
+      return false;
+    }
+    if (hasSeed_ && !writeWorldMeta(&nerr)) {
+      logError("save: %s (eviction-column save refused: world metadata not written)", nerr.c_str());
+      return false;
+    }
+    return true;
+  };
+  const std::shared_ptr<void> ctx(state);
+  lfStore(dim).saveBatchAsync(std::move(copies), ctx, std::move(pre), std::move(flushed));
+  return n;
+}
 
 int cWorldSave::loadDimension(const std::string& dim, ChunkMap& world, std::vector<uint8_t>& signalState) {
   return loadDimensionLf(dim, world, signalState);
@@ -456,7 +511,8 @@ size_t cWorldSave::commitLf(cWorldSnapshot& snap, bool wait) {  // 2026-11-01 LL
 }
 
 size_t cWorldSave::saveColumnsLf(const std::string& dim, const std::vector<const ChunkColumn*>& cols,
-                              const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait) {
+                              const std::map<uint64_t, std::vector<uint8_t>>& signalState, bool wait,
+                              std::shared_ptr<std::atomic<int>> flushed) {
   // A2 / B-M1 save-on-evict: saveDimension's discipline, scoped to the
   // eviction candidates. Same fail-closed name-table gate, same
   // table/metadata-first ordering, same exporting_ enqueue protocol —
@@ -520,7 +576,7 @@ size_t cWorldSave::saveColumnsLf(const std::string& dim, const std::vector<const
                        " region(s); pending records kept for retry)";
       logError("save: %s", lastSaveError_.c_str());
     }
-  } else s.flushAsync();
+  } else s.flushAsync(std::move(flushed));
   return n;
 }
 

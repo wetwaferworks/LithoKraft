@@ -1121,7 +1121,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--bench-path") && i + 1 < argc) {
       benchPath = argv[++i];
       if (benchPath != "orbit" && benchPath != "stream" && benchPath != "flyover" && benchPath != "walk" && benchPath != "still" && benchPath != "live" &&
-          benchPath != "whip" && benchPath != "sprint" && benchPath != "zigzag" && benchPath != "forward" && benchPath != "line") { std::fprintf(stderr, "--bench-path: orbit|stream|flyover|walk|still|live|whip|sprint|zigzag|forward|line\n"); badArg = true; }
+          benchPath != "whip" && benchPath != "sprint" && benchPath != "zigzag" && benchPath != "forward" && benchPath != "line" && benchPath != "tour") { std::fprintf(stderr, "--bench-path: orbit|stream|flyover|walk|still|live|whip|sprint|zigzag|forward|line\n"); badArg = true; }
     }
     else if (!std::strcmp(argv[i], "--soak")) {
       benchSeconds = 60.0 * num(1, 1440);

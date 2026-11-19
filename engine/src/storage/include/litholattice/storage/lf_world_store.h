@@ -71,6 +71,49 @@ class cLfWorldStore {
       if (!pending_.add(rk, -1)) pendingSpill_.fetch_sub(1, std::memory_order_acq_rel);
     });
   }
+  /// 2026-11-19 async save-on-evict: ONE job on the save FIFO runs `pre` (the name table + level.json
+  /// writes), then encodes/puts every column, then flushes every region, strictly in that order. If
+  /// pre() fails nothing is put (fail closed). `done`: 1 = all landed, 2 = refused or a region flush
+  /// failed (records kept pending for retry). Loads of these regions queue behind it (pending_).
+  void saveBatchAsync(std::vector<std::unique_ptr<ChunkColumn>> cols, std::shared_ptr<void> ctx,
+                      std::function<bool()> pre, std::shared_ptr<std::atomic<int>> done) {
+    std::vector<uint64_t> rks;
+    for (const auto& c : cols) {
+      const uint64_t rk = regionKey(floorDiv(c->cx, cRegionFile::kSpan), floorDiv(c->cz, cRegionFile::kSpan));
+      if (!pending_.add(rk, 1)) pendingSpill_.fetch_add(1, std::memory_order_acq_rel);
+      rks.push_back(rk);
+    }
+    auto batch = std::make_shared<std::vector<std::unique_ptr<ChunkColumn>>>(std::move(cols));
+    post(q_, [this, batch, ctx, pre = std::move(pre), done, rks] {
+      const bool ok = !pre || pre();
+      if (ok)
+        for (const auto& c : *batch) {
+          const int rx = floorDiv(c->cx, cRegionFile::kSpan), rz = floorDiv(c->cz, cRegionFile::kSpan);
+          tlsEncodeContext() = ctx.get();
+          Bytes rec = payloads_.encode(*c);
+          tlsEncodeContext() = nullptr;
+          region(rx, rz).put(c->cx - rx * cRegionFile::kSpan, c->cz - rz * cRegionFile::kSpan, std::move(rec));
+        }
+      for (uint64_t rk : rks)
+        if (!pending_.add(rk, -1)) pendingSpill_.fetch_sub(1, std::memory_order_acq_rel);
+      int failures = 0;
+      if (ok) {
+        FileWriteOptions opts;
+        opts.deferDirFsync = true;
+        for (auto& [k, r] : regions_) {
+          std::string err;
+          if (!r->flush(&err, opts)) {
+            ++failures;
+            logError("storage (lock-free store): region flush failed (kept pending for retry): %s", err.c_str());
+          }
+        }
+        lastFlushFailures_.store(failures, std::memory_order_relaxed);
+        lastFlushOk_.store(failures == 0, std::memory_order_relaxed);
+        syncDirContaining(dir_);
+      }
+      if (done) done->store(ok && failures == 0 ? 1 : 2, std::memory_order_release);
+    });
+  }
   /// Queues a load; `r->done` turns 1 (release) when column/err/sink are filled.
   void loadAsync(const std::shared_ptr<LoadReq>& r, int cx, int cz) {
     const int rx = floorDiv(cx, cRegionFile::kSpan), rz = floorDiv(cz, cRegionFile::kSpan);
@@ -112,7 +155,9 @@ class cLfWorldStore {
       lastFlushFailures_.store(failures, std::memory_order_relaxed);
       lastFlushOk_.store(failures == 0, std::memory_order_relaxed);
       syncDirContaining(dir_);
-      if (done) done->store(1, std::memory_order_release);
+      // 2026-11-19 (async save-on-evict): 1 = every region flushed, 2 = a region failed (kept pending).
+      // flush() only waits for non-zero, so its contract is unchanged.
+      if (done) done->store(failures == 0 ? 1 : 2, std::memory_order_release);
     });
   }
   /// Waits for its own flush job (every earlier save is on disk). False when a region failed.

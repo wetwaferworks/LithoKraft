@@ -782,6 +782,11 @@ class Game {
   void p8MeshHashCheck();
   litholattice::cDeferredFreeQueue<litholattice::ChunkColumn> deferredFree_;  ///< evicted columns, freed outside the sim hold
   cSignalInitTickets signalInit_;  ///< t46u 6b-3b: disk columns whose tick-side signal init is still queued
+  // 2026-11-19 async save-on-evict: one outstanding batch save of dirty/signal-bearing eviction candidates.
+  // flushed == nullptr: none. The columns stay resident until `flushed` is 1 (on disk); a column is then
+  // dropped only if its ChunkColumn::generation still equals the one saved (else it is saved again).
+  struct EvictSaveTicket { std::shared_ptr<std::atomic<int>> flushed; std::unordered_map<uint64_t, uint64_t> gen; double t0Ms = 0; };
+  EvictSaveTicket evictSave_;  ///< game thread only
   cSignalBearingQuery evictSignalQuery_{/*withExport=*/true};   ///< t46u 6b-4a': non-blocking signal-bearing query (evict)
   cSignalBearingQuery demoteSignalQuery_{/*withExport=*/false};  ///< t46u 6b-4a': same, for far-demote picks
   int streamCx_ = 0, streamCz_ = 0;                    ///< centre of the last pumpStreaming request pass

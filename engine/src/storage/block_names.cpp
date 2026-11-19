@@ -42,6 +42,20 @@ bool tableFootprintExists(const std::filesystem::path& file) {
 }
 }  // namespace
 
+std::vector<uint8_t> encodeBlockNames(const cBlockReg& blocks) {
+  ByteWriter w;
+  w.u32(kMagic);
+  w.u32(kBlockNamesVersion);
+  w.u32(uint32_t(blocks.size()));
+  for (size_t i = 0; i < blocks.size(); ++i) {
+    const std::string id = blocks.idOf(BlockId(i));
+    w.u16(uint16_t(id.size()));
+    for (char c : id) w.u8(uint8_t(c));
+  }
+  w.u32(crc32(w.out.data(), w.out.size()));
+  return std::vector<uint8_t>(w.out.begin(), w.out.end());
+}
+
 bool writeBlockNames(const std::filesystem::path& file, const cBlockReg& blocks, std::string* err) {
   ByteWriter w;
   w.u32(kMagic);
