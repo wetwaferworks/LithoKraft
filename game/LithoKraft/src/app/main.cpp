@@ -89,6 +89,7 @@ static lithokraft::cFrameHashRecorder* g_frameHashRec = nullptr;  // --frame-has
 #include "handshake_test.h"
 #include "control_latency.h"
 #include "control_stream_test.h"
+#include <cctype>  // Force 16: --force16-test argument parse
 #include "demo_record_test.h"
 #include "litholattice/audio/audio_engine.h"
 #include "litholattice/audio/audio_output.h"
@@ -1009,6 +1010,7 @@ int main(int argc, char** argv) {
   bool mcpStdio = false;  // --mcp-stdio: engine MCP server on stdin/stdout (P2c, F-M9)
   bool runScenario = false; int scenarioTicks = 0, scenarioWorkers = 4, scenarioPhases = 4;
   bool wantControlLatency = false, wantControlTest = false, wantControlScenario = false;
+  bool wantForce16Test = false, force16All = false; int force16Ticks = 10000;  // Force 16 (Mode 416)
   bool wantDemoTest = false, wantDemoDump = false, wantDemoVerify = false;
   std::string demoFile; bool demoTicksGiven = false; uint64_t demoTicksLo = 0, demoTicksHi = 0;
   int controlScenarioTicks = 0; std::string controlScenarioMode = "legacy";
@@ -1033,6 +1035,20 @@ int main(int argc, char** argv) {
       }
       return v;
     };
+    if (!std::strcmp(argv[i], "--setenv") && i + 1 < argc) {
+      const char* nv = argv[++i];
+      const char* eq = std::strchr(nv, '=');
+      if (!eq || eq == nv) { std::fprintf(stderr, "--setenv: expected NAME=value, got '%s'\n", nv); badArg = true; }
+      else {
+        const std::string name(nv, static_cast<size_t>(eq - nv));
+#if defined(_WIN32) && !defined(__wasm__)
+        _putenv_s(name.c_str(), eq + 1);
+#else
+        setenv(name.c_str(), eq + 1, 1);
+#endif
+      }
+      continue;
+    }
     if (!std::strcmp(argv[i], "--size")) cfg.worldChunks = std::max(4, int(num(0, 1024)));
     else if (!std::strcmp(argv[i], "--tps")) { cfg.tps = int(num(1, 8192)); tpsGiven = true; }
     else if (!std::strcmp(argv[i], "--tps-unlock")) tpsUnlock = true;
@@ -1207,6 +1223,11 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--handshake-test")) runHandshakeTest = true;
     else if (!std::strcmp(argv[i], "--control-latency")) wantControlLatency = true;
     else if (!std::strcmp(argv[i], "--control-test")) wantControlTest = true;
+    else if (!std::strcmp(argv[i], "--force16-test")) {  // Force 16 (Mode 416): --force16-test [TICKS] [all]
+      wantForce16Test = true;
+      if (i + 1 < argc && std::isdigit(static_cast<unsigned char>(argv[i + 1][0]))) force16Ticks = std::clamp(std::atoi(argv[++i]), 64, 1000000);
+      if (i + 1 < argc && !std::strcmp(argv[i + 1], "all")) { force16All = true; ++i; }
+    }
     else if (!std::strcmp(argv[i], "--demo-test")) wantDemoTest = true;
     else if (!std::strcmp(argv[i], "--demo-dump")) {
       if (i + 1 >= argc) { std::fprintf(stderr, "--demo-dump: needs FILE\n"); badArg = true; }
@@ -1455,6 +1476,7 @@ int main(int argc, char** argv) {
   if (runScenario) return runHandshakeScenario(scenarioTicks, scenarioMode, scenarioWorkers, scenarioPhases);
   if (wantControlLatency) return runControlLatency();
   if (wantControlTest) return runControlTests();
+  if (wantForce16Test) return runForce16Test(force16Ticks, force16All) ? 1 : 0;
   if (wantDemoTest) return runDemoTests();
   if (wantDemoDump) return runDemoDump(demoFile, demoTicksGiven, demoTicksLo, demoTicksHi);
   if (wantDemoVerify) return runDemoVerify(demoFile);
@@ -1885,11 +1907,17 @@ int main(int argc, char** argv) {
       sw.post = [&F] { if (F.game) F.game->capturePendingScreenshot(); };  // Phase 2: follows an in-process world load
       sw.pending = [&F] { return (F.game && F.game->screenshotPending()) || lithokraft::cFrameDumpHub::instance().sink() || lithokraft::cMcpDisplayVision::instance().pending(); };  // --frame-hash/--frame-dump every frame
       cSoftwareRenderer::setDetachedPoolMode(true);  // Design B Stage 1: the pool spawns its executor worker (band count unchanged)
+    }
+    if (swThreewayOn && !cSoftwareRenderer::detachedPoolMode()) {
+      // Single-thread WASM: no executor thread could be spawned, so there is no split to run.
+      F.swThreewayOn = false;
+      logInfo("threeway: software split unavailable (no worker threads, single-thread web); staying on the single-thread path");
+    } else if (swThreewayOn) {
       display.software->setUploadRingEnabled(true);  // Design B Stage 2: game uploads stage in the lock-free ring; the executor applies them at the frame seal
       F.mbox->setDeferred(true);  // t46u item 2: the executor owns the renderer from here on
       sw.start();                 // t46u item 2: the executor polls the frame mailbox
       logInfo("threeway: ON (LL_THREEWAY=1): software path, stage 2 async mailbox + upload ring: main = window/input/game + present (newest finished frame), frame job copied and rendered on the band-pool executor, pixels-only slots, uploads lock-free via the ring (no upload guard), sim unchanged (Proposed by JD; co-implemented by JD and Cortana)");
-    } else if (litholattice::threeway::enabled()) {
+    } else if (litholattice::threeway::enabled() && !threewayOn) {
       logInfo("threeway: requested but renderer is %s; no split path for this backend, staying on the single-thread path", renderer->name());
     }
     // Build 50 (2026-10-19, web present fix): the frame-loop state lives
@@ -2279,6 +2307,7 @@ static bool lkStepFrame(FrameCtx& F) {
       }
       const auto tUp = Clock::now();
       game.setFramePacing(pacer.capFps(), F.pacerSleptMs);  // R4 (B5/B6): budgets price against the frame target
+      game.pumpSimCooperative();  // single-thread WASM: due ticks + flush on this thread, then render
       game.update(dt, w, h);
       if (benchSeconds > 0) {
         // --frame-hash: drive camera from present ordinal (deterministic across runs);
@@ -2327,7 +2356,11 @@ static bool lkStepFrame(FrameCtx& F) {
         // 2026-10-31 (JD): never topmost in any mode (borderless must minimize and Alt-Tab like a normal window).
         window->setTopmost(false);
       }
-      if (w > 0 && h > 0) {
+      // Force 16 (Mode 416; brief JD and Argon, WWW-LLE-416-20261117; handshake JD and Elfie): the
+      // gate decides whether this pass renders the published snapshot. It reads the completed-tick
+      // count only; render and present stay outside the sim tick and write nothing into the sim.
+      const bool gateShow = game.frameGateAdmit();
+      if (w > 0 && h > 0 && gateShow) {
         game.uploadEntities();
         FrameParams fp = game.frameParams(w, h);
         // Default: wall-clock render/animation time.
@@ -2366,7 +2399,7 @@ static bool lkStepFrame(FrameCtx& F) {
         }
       }
       const auto tPresent = Clock::now();
-      if (display.presenter && display.software) {  // software backend: blit the CPU
+      if (gateShow && display.presenter && display.software) {  // software backend: blit the CPU
         // Design B Stage 1: on the split path the presenter reads the newest FINISHED
         // handoff slot, never the renderer's live framebuffer (a frame may be in flight
         // on the executor). Off the split path this is the framebuffer, exactly as before.
@@ -2416,7 +2449,10 @@ static bool lkStepFrame(FrameCtx& F) {
         }
         if (swThreewayOn) sw.releasePresent();  // slot: Presenting -> Shown (re-presentable, recyclable)
       }
-      window->swap();
+      if (gateShow) window->swap();
+#if !defined(__wasm__)
+      else if (pacer.capFps() <= 0) std::this_thread::sleep_for(std::chrono::microseconds(500));  // gated pass, uncapped: do not spin
+#endif
       F.pacerSleptMs = std::chrono::duration<double, std::milli>(pacer.endFrameAndWait()).count();  // render.fps_cap: sleep to the frame deadline (no-op when uncapped)
       msPresent = msBetween(tPresent, Clock::now());  // present = blit + swap (swap only on GPU backends)
       msRender = msBetween(tRender, tPresent);
@@ -2701,7 +2737,17 @@ static void lkShutdownTail(FrameCtx& F) {
 #if defined(__wasm__)
 static void lkFrameThunk(void* p) {
   FrameCtx& F = *static_cast<FrameCtx*>(p);
-  if (!lkStepFrame(F)) {
+  bool more = false;
+  try {
+    more = lkStepFrame(F);
+  } catch (const std::exception& e) {  // web: name what escaped the frame before the host sees a bare WebAssembly.Exception
+    logError("web frame: uncaught exception: %s", e.what());
+    throw;
+  } catch (...) {
+    logError("web frame: uncaught non-std exception");
+    throw;
+  }
+  if (!more) {
     lk_frame_loop_cancel();
     lkShutdownTail(F);
     F.game.reset();
