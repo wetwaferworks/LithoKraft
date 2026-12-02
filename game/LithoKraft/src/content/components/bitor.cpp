@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "pin_bands.h"  // 2026-12-02: Bitor control bands + NOR mask from kMaxSignal
 namespace lithokraft::components {
 namespace {
 int clampStrength(int v) { return std::clamp(v, 0, kMaxSignal); }
@@ -15,9 +16,10 @@ int bitorAnd(int west, int east) {
 }
 
 int bitorOpFor(int control) {
-  // LOCKED (JD 6:39 AM ET 2026-11-12): 0-15 AND, 16-31 OR, 32-47 XOR, 48-64 NOR.
+  // LOCKED (JD 6:39 AM ET 2026-11-12): 0-15 AND, 16-31 OR, 32-47 XOR, 48-64 NOR. Table from kMaxSignal
+  // (pin_bands.h): identical at 64; 0-63 / 64-127 / 128-191 / 192-255 under LK_SIGNAL_U8 (JD 1:12 PM ET 2026-12-02).
   const int c = clampStrength(control);
-  return c < 16 ? 0 : c < 32 ? 1 : c < 48 ? 2 : 3;
+  return int(kBitorOpBand[size_t(c)]);
 }
 
 int bitorApply(int op, int west, int east) {
@@ -27,7 +29,7 @@ int bitorApply(int op, int west, int east) {
     case 0: r = a & b; break;
     case 1: r = a | b; break;
     case 2: r = a ^ b; break;
-    default: r = (~(a | b)) & 0x7f; break;  // NOR over the 7 bit places 1..64 (C9 reading of "bit patterns")
+    default: r = (~(a | b)) & kBitorBitMask; break;  // NOR over the bit places of kMaxSignal (0x7f at 64, 0xff at 255)
   }
   return r > kMaxSignal ? kMaxSignal : r;  // RULED: over-range saturates at 64, never 0
 }

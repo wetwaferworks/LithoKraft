@@ -571,7 +571,7 @@ class cFusor final : public cCompBehavior {
     return (stAux(s) & 1) != 0 && !m.prevSide;  // tripped = quiescent, unless a reset Repeator is on (edge tracking)
   }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int threshold = stValue(st) > 0 ? stValue(st) : 64;
+    const int threshold = stValue(st) > 0 ? stValue(st) : kMaxSignal;  // 2026-12-02: was 64
     bool tripped = (stAux(st) & 1) != 0;
     // 2026-10-31 (JD auto-reset): input comes from the BACK only (any colour); the left / right sides
     // are reset-only. A Repeator feeding a side resets a tripped fuse on its rising edge (off -> on),
@@ -596,12 +596,12 @@ class cFusor final : public cCompBehavior {
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory&) const override {
     // Set threshold (1-64, wraps)
-    return makeState(stValue(st) % 64 + 1, stFacing(st), stAux(st), false);
+    return makeState(stValue(st) % kMaxSignal + 1, stFacing(st), stAux(st), false);  // 2026-12-02: was % 64
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const bool tripped = (stAux(s) & 1) != 0;
     return std::format("{} | trips at {} | {} | use: reset, sneak+use: set threshold",
-                       d.name, stValue(s) > 0 ? stValue(s) : 64,
+                       d.name, stValue(s) > 0 ? stValue(s) : kMaxSignal,
                        tripped ? "TRIPPED" : "ok");
   }
 };

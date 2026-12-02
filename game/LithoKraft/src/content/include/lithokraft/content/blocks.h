@@ -5,6 +5,7 @@
 #include <vector>
 #include "lithokraft/engine.h"
 #include "litholattice/world/block.h"
+#include "lithokraft/content/signal_range.h"  // 2026-12-02: kMaxSignal + LK_SIGNAL_U8
 
 namespace lithokraft {
 
@@ -181,8 +182,8 @@ constexpr SimRole roleOf(const BlockDef& d) { return SimRole(d.role); }
 /// Lets content code compare the engine's raw BlockDef::role with a SimRole (found by ADL).
 constexpr bool operator==(uint16_t role, SimRole r) { return role == uint16_t(r); }
 
-/// Strongest signal (wire strength, component output).
-constexpr int kMaxSignal = 64;
+/// Strongest signal (wire strength, component output): kMaxSignal lives in signal_range.h (64, or 255
+/// under LK_SIGNAL_U8; included above).
 
 /// Radio channels unlocked by progression (4 -> 16 -> 64). The transmittor / receivor cycle
 /// sneak+use through 1..unlocked; channel 0 is the Daemon's and never unlocks.
