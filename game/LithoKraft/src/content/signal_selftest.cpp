@@ -4305,6 +4305,7 @@ int runSignalSelfTest() {
         uint32_t rng = 0x51F00Du;
         auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
         int ok = 1;
+        int prevCeil = countorCeiling(in.side[size_t(R)]);
         for (int t = 0; t < 10000; ++t) {
           if ((rnd() % 3) == 0) in.side[size_t(B)] = int(rnd() % 65);
           if ((rnd() % 7) == 0) in.side[size_t(L)] = int(rnd() % 65);
@@ -4313,9 +4314,14 @@ int runSignalSelfTest() {
           if ((rnd() % 200) == 0) st = *c.useAlt(st, m);
           const ComponentStep k = tickc(in, st, m);
           const int ceil = countorCeiling(in.side[size_t(R)]);
-          if (k.out < 0 || k.out > ceil) ok = 0;
+          const int stored = int(m.prevIn);
+          // Stored count is clamped at once; published out may still show last tick's
+          // value for one tick after the ceiling drops (Cortana sheet, 2026-12-02).
+          if (stored < 0 || stored > ceil) ok = 0;
+          if (k.out < 0 || k.out > prevCeil) ok = 0;
+          prevCeil = ceil;
         }
-        check(ok, "COUNTOR fuzz: 10k ticks stay in 0..ceiling");
+        check(ok, "COUNTOR fuzz: stored <= current ceiling; published <= previous ceiling");
       }
     }
 
@@ -4398,13 +4404,17 @@ int runSignalSelfTest() {
           m.out = uint8_t(k.out);
           m.out2 = uint8_t(k.out2);
         }
-        // Right-to-left is live. Drop the right input: rest becomes 3.
+        // Right-to-left is live. Drop the right input. Existing mode-3 logic arms rest=3
+        // and decrements in the same tick, so the visible rest after the drop tick is 2.
+        // A Via mode flip must not reset the timer (Alt+click still clears it).
         in.side[size_t(R)] = 0;
         ro.tick(in, st, m);
         const uint8_t restAfterDrop = uint8_t(m.timer >> 2);
-        // Switch Via to mode 1 and back to mode 3 while the rest counts.
+        const uint8_t timerAfterDrop = m.timer;
+        // Switch Via to mode 1 (does not write timer) and back to mode 3 (counts down one).
         in.bottomVia = 10;
         ro.tick(in, st, m);
+        const uint8_t timerInMode1 = m.timer;
         in.bottomVia = 64;
         ro.tick(in, st, m);
         const uint8_t restAfterSwitch = uint8_t(m.timer >> 2);
@@ -4417,9 +4427,48 @@ int runSignalSelfTest() {
         m.out = uint8_t(k.out);
         m.out2 = uint8_t(k.out2);
         const int echo = ro.emitToward(R, st, m);
-        check(restAfterDrop == 3 && restAfterSwitch > 0 && restAfterSwitch < restAfterDrop && echo == 0,
+        check(restAfterDrop == 2 && timerInMode1 == timerAfterDrop && restAfterSwitch == 1 && echo == 0,
               "ROUTOR VIA: switching out of mode 3 and back does not clear the 3-tick echo cooldown");
       }
+    }
+
+    {  // Live timing for the record (2026-12-02). Do not change Pulsor or Edgeor timing (JD).
+      // Edgeor: own 1-tick arm, queuedOutput false -> publishes at T+1.
+      // Live Pulsor relay (no clock): own arm + default shared queue (delayTicks 1) -> T+2.
+      auto firstHighAfterEdge = [](BlockId comp) -> int {
+        using namespace litholattice;
+        ChunkMap q;
+        q.setRegistry(&blockRegistry());
+        auto col = std::make_unique<ChunkColumn>();
+        col->cx = 0;
+        col->cz = 0;
+        q.insert(std::move(col));
+        const int y = 8;
+        int east = 0;
+        for (int d = 0; d < 4; ++d)
+          if (kDirX[d] == 1) east = d;
+        q.set(2, y - 1, 2, kWaferSilicon);
+        q.set(2, y, 2, kSwitch);
+        q.setState(2, y, 2, withAttach(makeState(0, east), 1));
+        q.set(3, y, 2, comp);
+        q.setState(3, y, 2, makeState(0, east));
+        q.set(4, y, 2, kRedTrace);
+        cSignalSim s;
+        s.scan(q);
+        const cSignalSim::DirtyFn none = [](int, int, int) {};
+        for (int i = 0; i < 4; ++i) s.tick(q, 0, 0, 8, none);
+        s.use(q, 2, y, 2, none);  // rising edge presented on the back; first tick below is T
+        int seen = -1;
+        for (int t = 0; t < 8; ++t) {
+          s.tick(q, 0, 0, 8, none);
+          if (seen < 0 && stValue(q.getState(4, y, 2)) > 0) seen = t;
+        }
+        return seen;
+      };
+      check(firstHighAfterEdge(kEdgeor) == 1,
+            "LIVE TIMING: Edgeor publishes at T+1 (own arm, no shared queue)");
+      check(firstHighAfterEdge(kPulsor) == 2,
+            "LIVE TIMING: a live Pulsor relay publishes at T+2 (own arm + shared queue)");
     }
 
     {  // live sim + world-hash identity at handshake worker counts 1, 2, 4, 8, 12

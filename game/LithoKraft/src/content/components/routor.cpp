@@ -34,20 +34,24 @@ ComponentStep cRoutor::tick(const ComponentInputs& in, CellState st, ComponentMe
   }
   // Publish last tick's paths (1-tick delay), queue this tick's.
   // historyHi: bits 0-1 = mode of the values about to be published (m.out after apply);
-  // bits 2-3 = mode of the newly queued prevIn/prevSide. Via override is not written to aux.
+  // bits 2-3 = mode of the newly queued prevIn/prevSide; bit 4 = kHistPrimed.
+  // Via override is not written to aux and does not clear the mode-3 cooldown.
   const int pubMd = int((m.historyHi >> 2) & 3);
   const int outA = m.prevIn, outB = m.prevSide;
   m.history = m.prevClk;
   m.prevIn = uint8_t(a); m.prevSide = uint8_t(b); m.prevClk = uint8_t(bdir);
-  m.historyHi = uint16_t(pubMd | (uint16_t(md) << 2));
+  m.historyHi = uint16_t(pubMd | (uint16_t(md) << 2) | kHistPrimed);
   const int v = std::max(outA, outB);
   return {outA, outB, makeState(v, f, staticMd, v > 0)};
 }
 int cRoutor::emitToward(int dir, CellState st, const ComponentMemory& m) const {
   const int f = stFacing(st);
-  // After tick(), bits 0-1 hold the mode that produced the published outs. Fresh memory
-  // (historyHi == 0) falls back to the static aux mode so hand-built test memory still works.
-  const int md = (m.historyHi == 0) ? mode(st) : int(m.historyHi & 3);
+  // After tick(), bits 0-1 hold the mode that produced the published outs. Bit 4 (kHistPrimed)
+  // marks memory that has been ticked; fresh memory / Alt+click (primed == 0) falls back to
+  // the static aux mode so hand-built no-Via test memory still works. Branchless: mode 1
+  // (value 0) is a valid published mode and must not look like fresh memory.
+  const int primed = int((m.historyHi >> 4) & 1);
+  const int md = primed * int(m.historyHi & 3) + (1 - primed) * mode(st);
   const int l = dirLeft(f), r = dirRight(f);
   if (md == kMode1) return dir == l ? m.out : dir == f ? m.out2 : 0;
   if (md == kMode2) return dir == r ? m.out : dir == f ? m.out2 : 0;

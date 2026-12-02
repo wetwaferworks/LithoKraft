@@ -16,6 +16,9 @@ class cRoutor final : public cCompBehavior {
  public:
   static constexpr int kMode1 = 0, kMode2 = 1, kMode3 = 2;
   static constexpr int kToLeft = 1, kToRight = 2;  ///< mode-3 side path direction
+  static constexpr unsigned kHistPrimed = 16u;  ///< historyHi bit 4
+  /// historyHi bit 4: primed after at least one tick(). Distinguishes a published mode of 0
+  /// (mode 1) from fresh memory / Alt+click (historyHi == 0), which still falls back to aux.
   static int mode(CellState s) { const int v = int(stAux(s) & 3); return v > kMode3 ? kMode1 : v; }
   int delayTicks(CellState, int64_t, uint64_t) const override { return 1; }
   bool queuedOutput() const override { return false; }  // own 1-tick line in tick()
