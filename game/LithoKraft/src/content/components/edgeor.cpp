@@ -1,0 +1,30 @@
+// Edgeor (2026-12-02). See edgeor.h.
+#include "edgeor.h"
+#include <format>
+#include "lithokraft/content/signal.h"
+namespace lithokraft::components {
+ComponentStep cEdgeor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
+  const int f = stFacing(st);
+  const int data = in.back(f) > 0 ? 1 : 0;
+  const int md = mode(st);
+  const int prev = m.prevIn & 1;
+  const int rising = data & (1 - prev);
+  const int falling = (1 - data) & prev;
+  const int wantR = (md == kRising) | (md == kBoth);
+  const int wantF = (md == kFalling) | (md == kBoth);
+  const int edge = (wantR & rising) | (wantF & falling);
+  // Pulsor relay: arm on the edge tick, emit the pending pulse next tick (settle cannot cascade).
+  const int pending = m.prevSide > 0 ? 1 : 0;
+  m.prevSide = uint8_t(edge ? kMaxSignal : 0);
+  m.prevIn = uint8_t(data);
+  const int out = pending ? kMaxSignal : 0;
+  return {out, 0, makeState(out, f, md, out > 0), out > 0};
+}
+std::optional<CellState> cEdgeor::use(CellState st, ComponentMemory&) const {
+  return CellState(makeState(stValue(st), stFacing(st), (mode(st) + 1) % 3, stOn(st)));
+}
+std::string cEdgeor::describe(const BlockDef& d, CellState s) const {
+  static constexpr const char* kNames[3] = {"Rising", "Falling", "Both"};
+  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], stValue(s), facingName(stFacing(s)));
+}
+}  // namespace lithokraft::components

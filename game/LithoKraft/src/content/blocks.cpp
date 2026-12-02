@@ -291,6 +291,10 @@ cBlockReg& mutableRegistry() {
   // 2026-11-15 (JD): maze key and exit get their own blocks so Nemo can tell them apart from a Lamp.
   r.add(def("lithokraft:maze_key", "Maze Key", kTerrain, S::Cube, "lamp", "on_off", R::Lamp, 0, 0, 40));
   r.add(def("lithokraft:maze_exit", "Maze Exit", kTerrain, S::Cube, "lamp", "on_off", R::Lamp, 0, 0, 40));
+  // 2026-12-02 (Nikki Neon / Cortana sheet, JD go): Edgeor, If-Or, Countor. Appended (stable ids).
+  r.add(def("lithokraft:edgeor", "Edgeor", kDir | kInteractive, S::Cube, "edgeor", "edgeor", R::Edgeor, 0, 0, 45));
+  r.add(def("lithokraft:ifor", "If-Or", kDir | kInteractive, S::Cube, "ifor", "ifor", R::IfOr, 0, 0, 45));
+  r.add(def("lithokraft:countor", "Countor", kDir | kInteractive, S::Cube, "countor", "countor", R::Countor, 0, 0, 45));
     // Save migration: pre-rename ids remap to the -OR names (2026-10-10).
     r.addAlias("lithokraft:pulsar", "lithokraft:pulsor");
     r.addAlias("lithokraft:redirector_select", "lithokraft:routor");  // PlayB (JD t4346u): old saves
@@ -489,6 +493,9 @@ const BlockId kFoliageMoss          = resolveId(blockRegistry(), "lithokraft:fol
 const BlockId kAluminumRamp       = resolveId(blockRegistry(), "lithokraft:aluminum_ramp");  // Cortana 2026-10-16
 const BlockId kHighwayRamp        = resolveId(blockRegistry(), "lithokraft:highway_ramp");   // Proposed by JD, Built by Cortana
 const BlockId kMazeKey             = resolveId(blockRegistry(), "lithokraft:maze_key");   // 2026-11-15 (JD)
+const BlockId kEdgeor              = resolveId(blockRegistry(), "lithokraft:edgeor");  // 2026-12-02
+const BlockId kIfOr                = resolveId(blockRegistry(), "lithokraft:ifor");  // 2026-12-02
+const BlockId kCountor             = resolveId(blockRegistry(), "lithokraft:countor");  // 2026-12-02
 const BlockId kMazeExit            = resolveId(blockRegistry(), "lithokraft:maze_exit");  // 2026-11-15 (JD)
 
 namespace {

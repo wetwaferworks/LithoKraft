@@ -4,8 +4,16 @@
 #include <format>
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
+int routorViaMode(const ComponentInputs& in, int staticMode) {
+  // Upright Via directly beneath: 0 / none = static aux; 1-21 mode 1; 22-42 mode 2; 43-64 mode 3.
+  // Side-lying Vias are not presented (gatherInputs). Does not write aux; does not clear the cooldown.
+  const int s = std::clamp(in.bottomVia, 0, kMaxSignal);
+  const int fromVia = (s >= 1) + (s >= 22) + (s >= 43) - 1;
+  return (!in.bottomViaValid || s == 0) ? staticMode : fromVia;
+}
+
 ComponentStep cRoutor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
-  const int f = stFacing(st), md = mode(st);
+  const int f = stFacing(st), staticMd = mode(st), md = routorViaMode(in, staticMd);
   const int back = std::clamp(in.back(f), 0, kMaxSignal), left = std::clamp(in.left(f), 0, kMaxSignal),
             right = std::clamp(in.right(f), 0, kMaxSignal);
   int a = back, b = 0, bdir = 0;
@@ -25,14 +33,22 @@ ComponentStep cRoutor::tick(const ComponentInputs& in, CellState st, ComponentMe
     bdir = b > 0 ? dir : 0;
   }
   // Publish last tick's paths (1-tick delay), queue this tick's.
+  // historyHi: bits 0-1 = mode of the values about to be published (m.out after apply);
+  // bits 2-3 = mode of the newly queued prevIn/prevSide. Via override is not written to aux.
+  const int pubMd = int((m.historyHi >> 2) & 3);
   const int outA = m.prevIn, outB = m.prevSide;
   m.history = m.prevClk;
   m.prevIn = uint8_t(a); m.prevSide = uint8_t(b); m.prevClk = uint8_t(bdir);
+  m.historyHi = uint16_t(pubMd | (uint16_t(md) << 2));
   const int v = std::max(outA, outB);
-  return {outA, outB, makeState(v, f, md, v > 0)};
+  return {outA, outB, makeState(v, f, staticMd, v > 0)};
 }
 int cRoutor::emitToward(int dir, CellState st, const ComponentMemory& m) const {
-  const int f = stFacing(st), md = mode(st), l = dirLeft(f), r = dirRight(f);
+  const int f = stFacing(st);
+  // After tick(), bits 0-1 hold the mode that produced the published outs. Fresh memory
+  // (historyHi == 0) falls back to the static aux mode so hand-built test memory still works.
+  const int md = (m.historyHi == 0) ? mode(st) : int(m.historyHi & 3);
+  const int l = dirLeft(f), r = dirRight(f);
   if (md == kMode1) return dir == l ? m.out : dir == f ? m.out2 : 0;
   if (md == kMode2) return dir == r ? m.out : dir == f ? m.out2 : 0;
   if (dir == f) return m.out;
@@ -41,7 +57,7 @@ int cRoutor::emitToward(int dir, CellState st, const ComponentMemory& m) const {
   return 0;
 }
 std::optional<CellState> cRoutor::useAlt(CellState st, ComponentMemory& m) const {
-  m.prevIn = m.prevSide = m.prevClk = 0; m.history = 0; m.timer = 0;  // a new routing starts empty
+  m.prevIn = m.prevSide = m.prevClk = 0; m.history = 0; m.timer = 0; m.historyHi = 0;  // a new routing starts empty (Alt+click still clears the cooldown; Via changes do not)
   return CellState(makeState(0, stFacing(st), (mode(st) + 1) % 3, false));
 }
 std::string cRoutor::describe(const BlockDef& d, CellState s) const {

@@ -66,6 +66,10 @@ struct ComponentInputs {
   int pushVert = 0;
   bool pushHard = false;
   bool pushQuasi = false;
+  /// 2026-12-02: Routor only -- strength carried by an upright Via directly beneath (viaAxis 0).
+  /// bottomViaValid is false when there is no such Via (side-lying does not count).
+  int bottomVia = 0;
+  bool bottomViaValid = false;
 
   int back(int facing) const { return side[dirBack(facing)]; }
   int left(int facing) const { return side[dirLeft(facing)]; }

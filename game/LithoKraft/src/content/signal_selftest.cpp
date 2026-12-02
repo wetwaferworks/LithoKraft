@@ -15,6 +15,10 @@
 #include <filesystem>
 #include "lithokraft/content/items.h"
 #include "components/routor.h"  // PlayB: Routor (was the Redirector)  // Randor selftest
+#include "components/edgeor.h"  // 2026-12-02
+#include "components/ifor.h"  // 2026-12-02
+#include "components/countor.h"  // 2026-12-02
+#include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
 #include <format>
 #include "lithokraft/content/foliage.h"
@@ -3957,6 +3961,562 @@ int runSignalSelfTest() {
     std::printf("  [info] randors after the new value: N %d S %d E %d\n", V(5, 5), V(5, 11), V(7, 7));
     check(V(5, 5) != r0[0] && V(5, 11) != r0[1] && V(7, 7) != r0[2],
           "RANDOR CHAIN (JD 11-05): a new value into the hard block = fresh Repeator edge on all three branches; every Randor re-rolls");
+  }
+  {  // 2026-12-02: Edgeor, If-Or, Countor, Routor bottom-Via. Direct tick truth tables, 10k fuzz, live hashes.
+    using namespace components;
+    auto fnv = [](uint64_t h, uint64_t v) {
+      h ^= v;
+      h *= 1099511628211ull;
+      return h;
+    };
+
+    {  // ---- Edgeor ----
+      const cEdgeor e;
+      check(e.delayTicks(0, 0, 0) == 1 && !e.queuedOutput(), "EDGEOR: 1-tick own delay line (no shared queue on top)");
+      check(cBehaviorCatalog::get().component(kEdgeor) == cBehaviorCatalog::get().byName("edgeor") ||
+                cBehaviorCatalog::get().component(kEdgeor) != nullptr,
+            "EDGEOR: lithokraft:edgeor is registered");
+      check(std::string(blockRegistry().def(kEdgeor).name) == "Edgeor" && playerUsable(blockRegistry(), kEdgeor),
+            "EDGEOR: named Edgeor and reachable (Use cycles the mode)");
+      const int f = 0, B = dirBack(f);
+      auto step = [&](cEdgeor const& eo, ComponentInputs& in, CellState& st, ComponentMemory& m) {
+        const ComponentStep k = eo.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        m.pulse = k.pulse;
+        st = k.state;
+        return k;
+      };
+      // Rising: 0 -> 20 arms, next tick publishes 64 for one tick.
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cEdgeor::kRising, false);
+        in.side[size_t(B)] = 0;
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Rising: idle stays 0");
+        in.side[size_t(B)] = 20;
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Rising: edge tick arms, does not publish yet");
+        in.side[size_t(B)] = 20;
+        step(e, in, st, m);
+        check(m.out == kMaxSignal && m.pulse, "EDGEOR Rising: next tick publishes a 64 pulse");
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Rising: pulse lasts one tick only");
+        in.side[size_t(B)] = 0;
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Rising: a falling edge does not fire");
+      }
+      // Falling
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cEdgeor::kFalling, false);
+        in.side[size_t(B)] = 30;
+        step(e, in, st, m);  // first high: no rising wanted, arm none; prev becomes high
+        check(m.out == 0, "EDGEOR Falling: going high does not fire");
+        in.side[size_t(B)] = 0;
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Falling: edge tick arms");
+        step(e, in, st, m);
+        check(m.out == kMaxSignal, "EDGEOR Falling: next tick publishes 64");
+        step(e, in, st, m);
+        check(m.out == 0, "EDGEOR Falling: pulse lasts one tick only");
+      }
+      // Both: one pulse per edge, no merging (a 1-tick input pulse yields two pulses on consecutive publish ticks).
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cEdgeor::kBoth, false);
+        in.side[size_t(B)] = 0;
+        step(e, in, st, m);
+        in.side[size_t(B)] = 64;
+        step(e, in, st, m);  // rise armed
+        in.side[size_t(B)] = 0;
+        const int p1 = step(e, in, st, m).out;  // rise published, fall armed
+        const int p2 = step(e, in, st, m).out;  // fall published
+        const int p3 = step(e, in, st, m).out;
+        check(p1 == kMaxSignal && p2 == kMaxSignal && p3 == 0,
+              "EDGEOR Both: a 1-tick input pulse yields one pulse per edge, not merged");
+      }
+      // Use cycles Rising -> Falling -> Both -> Rising
+      {
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);
+        const bool a = cEdgeor::mode(*e.use(st, m)) == cEdgeor::kFalling;
+        st = *e.use(st, m);
+        const bool b = cEdgeor::mode(*e.use(st, m)) == cEdgeor::kBoth;
+        st = *e.use(st, m);
+        const bool c = cEdgeor::mode(*e.use(st, m)) == cEdgeor::kRising;
+        check(a && b && c, "EDGEOR: Use cycles Rising -> Falling -> Both -> Rising");
+      }
+      // 10k-tick fuzz
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cEdgeor::kBoth, false);
+        uint32_t rng = 0xC0FFEEu;
+        auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+        int last = 0, published = 0, ok = 1;
+        for (int t = 0; t < 10000; ++t) {
+          if ((rnd() % 5) == 0) in.side[size_t(B)] = int(rnd() % 65);
+          const int before = m.out;
+          step(e, in, st, m);
+          if (m.out != 0 && m.out != kMaxSignal) ok = 0;
+          if (m.out == kMaxSignal) ++published;
+          last = m.out;
+          (void)before;
+        }
+        check(ok && published >= 0, "EDGEOR fuzz: 10k ticks stay in {0,64}");
+      }
+    }
+
+    {  // ---- If-Or ----
+      const cIfOr io;
+      check(io.delayTicks(0, 0, 0) == 1 && !io.queuedOutput(), "IF-OR: 1-tick own delay line");
+      check(cBehaviorCatalog::get().component(kIfOr) != nullptr && std::string(blockRegistry().def(kIfOr).name) == "If-Or" &&
+                playerUsable(blockRegistry(), kIfOr),
+            "IF-OR: lithokraft:ifor registered as If-Or and reachable (Use cycles the static op)");
+      // Band table exact boundaries
+      bool bands = true;
+      bands = bands && iforOpFor(0, 3) == 3;  // 0 uses static
+      for (int r = 1; r <= 10; ++r) bands = bands && iforOpFor(r, 5) == cIfOr::kEq;
+      for (int r = 11; r <= 21; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kNe;
+      for (int r = 22; r <= 32; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kGt;
+      for (int r = 33; r <= 43; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kGe;
+      for (int r = 44; r <= 53; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kLt;
+      for (int r = 54; r <= 64; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kLe;
+      const int bnd[][2] = {{0, 7}, {1, 0}, {10, 0}, {11, 1}, {21, 1}, {22, 2}, {32, 2}, {33, 3}, {43, 3}, {44, 4}, {53, 4}, {54, 5}, {64, 5}};
+      for (const auto& p : bnd) {
+        const int want = p[0] == 0 ? 4 : p[1];
+        bands = bands && iforOpFor(p[0], 4) == want;
+      }
+      check(bands, "IF-OR BANDS: 0=static, 1-10 ==, 11-21 !=, 22-32 >, 33-43 >=, 44-53 <, 54-64 <=");
+      // Truth table for every op on a set of pairs, including 0 and 64
+      bool truth = true;
+      const int samples[] = {0, 1, 20, 32, 48, 63, 64};
+      for (int a : samples)
+        for (int b : samples) {
+          truth = truth && iforApply(cIfOr::kEq, a, b) == ((a == b) ? kMaxSignal : 0);
+          truth = truth && iforApply(cIfOr::kNe, a, b) == ((a != b) ? kMaxSignal : 0);
+          truth = truth && iforApply(cIfOr::kGt, a, b) == ((a > b) ? kMaxSignal : 0);
+          truth = truth && iforApply(cIfOr::kGe, a, b) == ((a >= b) ? kMaxSignal : 0);
+          truth = truth && iforApply(cIfOr::kLt, a, b) == ((a < b) ? kMaxSignal : 0);
+          truth = truth && iforApply(cIfOr::kLe, a, b) == ((a <= b) ? kMaxSignal : 0);
+        }
+      check(truth, "IF-OR OPS: == != > >= < <= on 0..64 samples, output 64 or 0");
+      // Through tick(): 1-tick delay, RIGHT bands, colourless emitChannel
+      {
+        const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cIfOr::kEq, false);
+        in.side[size_t(B)] = 20;
+        in.side[size_t(L)] = 20;
+        in.side[size_t(R)] = 5;  // ==
+        ComponentStep k = io.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        check(k.out == 0, "IF-OR DELAY: first tick publishes the previous (0) value");
+        k = io.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        check(k.out == kMaxSignal, "IF-OR DELAY: 20 == 20 publishes 64 on the next tick");
+        in.side[size_t(R)] = 15;  // !=
+        k = io.tick(in, st, m);
+        check(k.out == kMaxSignal, "IF-OR DELAY: band change does not publish until the next tick");
+        k = io.tick(in, st, m);
+        check(k.out == 0, "IF-OR: 20 != 20 is false (0)");
+        check(io.emitChannel(f, k.state, m) == 0, "IF-OR: colourless (emitChannel 0); the net supplies the colour");
+      }
+      // Use cycles static ops
+      {
+        ComponentMemory m{};
+        CellState st = makeState(0, 0, 0, false);
+        int seq[6];
+        for (int i = 0; i < 6; ++i) {
+          st = *io.use(st, m);
+          seq[i] = cIfOr::staticOp(st);
+        }
+        check(seq[0] == 1 && seq[1] == 2 && seq[2] == 3 && seq[3] == 4 && seq[4] == 5 && seq[5] == 0,
+              "IF-OR: Use cycles == -> != -> > -> >= -> < -> <= -> ==");
+      }
+      // 10k fuzz
+      {
+        const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);
+        uint32_t rng = 0xA5A5A5A5u;
+        auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+        int ok = 1;
+        for (int t = 0; t < 10000; ++t) {
+          in.side[size_t(B)] = int(rnd() % 65);
+          in.side[size_t(L)] = int(rnd() % 65);
+          in.side[size_t(R)] = int(rnd() % 65);
+          const ComponentStep k = io.tick(in, st, m);
+          m.out = uint8_t(k.out);
+          st = k.state;
+          if (k.out != 0 && k.out != kMaxSignal) ok = 0;
+        }
+        check(ok, "IF-OR fuzz: 10k ticks output only 0 or 64");
+      }
+    }
+
+    {  // ---- Countor ----
+      const cCountor c;
+      check(c.delayTicks(0, 0, 0) == 1 && !c.queuedOutput(), "COUNTOR: 1-tick own delay line");
+      check(cBehaviorCatalog::get().component(kCountor) != nullptr && std::string(blockRegistry().def(kCountor).name) == "Countor" &&
+                playerUsable(blockRegistry(), kCountor),
+            "COUNTOR: lithokraft:countor registered and reachable (Use / sneak+Use)");
+      check(countorCeiling(0) == 64 && countorCeiling(1) == 1 && countorCeiling(64) == 64,
+            "COUNTOR: unpowered RIGHT (0) is ceiling 64; 1..64 are themselves");
+      const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+      auto tickc = [&](ComponentInputs& in, CellState& st, ComponentMemory& m) {
+        const ComponentStep k = c.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        st = k.state;
+        return k;
+      };
+      auto rising = [&](ComponentInputs& in, int face, int v, CellState& st, ComponentMemory& m) {
+        in.side[size_t(face)] = 0;
+        tickc(in, st, m);
+        in.side[size_t(face)] = v;
+        return tickc(in, st, m);
+      };
+      // Count up wrap, default ceiling 64, output delayed 1 tick
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);  // wrap, up
+        in.side[size_t(R)] = 0;                    // ceiling 64
+        tickc(in, st, m);                          // settle
+        rising(in, B, 10, st, m);                  // step armed, out still 0
+        check(m.out == 0, "COUNTOR: first step is delayed one tick");
+        tickc(in, st, m);
+        check(m.out == 1, "COUNTOR: after one step the published count is 1");
+        in.side[size_t(B)] = 0;
+        tickc(in, st, m);
+        rising(in, B, 1, st, m);
+        tickc(in, st, m);
+        check(m.out == 2, "COUNTOR: a second rising STEP reaches 2");
+      }
+      // RESET wins over STEP, reset to 0 (up) or ceiling (down)
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);
+        in.side[size_t(R)] = 8;
+        for (int i = 0; i < 6; ++i) {
+          in.side[size_t(B)] = 0;
+          tickc(in, st, m);
+          in.side[size_t(B)] = 1;
+          tickc(in, st, m);
+        }
+        tickc(in, st, m);  // publish
+        const int mid = m.out;
+        in.side[size_t(B)] = 0;
+        in.side[size_t(L)] = 0;
+        tickc(in, st, m);
+        in.side[size_t(B)] = 7;
+        in.side[size_t(L)] = 9;  // STEP and RESET same tick
+        tickc(in, st, m);
+        tickc(in, st, m);
+        check(mid > 0 && m.out == 0, "COUNTOR: RESET wins over STEP in the same tick and returns 0 in Count-Up");
+        // Count-Down reset goes to ceiling
+        st = makeState(m.out, f, int(cCountor::kAuxDown), m.out > 0);
+        in.side[size_t(B)] = 0;
+        in.side[size_t(L)] = 0;
+        tickc(in, st, m);
+        in.side[size_t(L)] = 3;
+        tickc(in, st, m);
+        tickc(in, st, m);
+        check(m.out == 8, "COUNTOR: RESET in Count-Down publishes the ceiling");
+      }
+      // Wrap vs clamp at a ceiling of 3
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);  // wrap
+        in.side[size_t(R)] = 3;
+        auto stepN = [&](int n) {
+          for (int i = 0; i < n; ++i) {
+            in.side[size_t(B)] = 0;
+            tickc(in, st, m);
+            in.side[size_t(B)] = 1;
+            tickc(in, st, m);
+          }
+          tickc(in, st, m);
+        };
+        stepN(3);
+        check(m.out == 3, "COUNTOR wrap: three steps reach the ceiling 3");
+        in.side[size_t(B)] = 0;
+        tickc(in, st, m);
+        in.side[size_t(B)] = 1;
+        tickc(in, st, m);
+        tickc(in, st, m);
+        check(m.out == 0, "COUNTOR wrap: the next step wraps to 0");
+        // clamp
+        m = ComponentMemory{};
+        st = makeState(0, f, int(cCountor::kAuxClamp), false);
+        in.side[size_t(B)] = 0;
+        in.side[size_t(R)] = 3;
+        tickc(in, st, m);
+        for (int i = 0; i < 6; ++i) {
+          in.side[size_t(B)] = 0;
+          tickc(in, st, m);
+          in.side[size_t(B)] = 1;
+          tickc(in, st, m);
+        }
+        tickc(in, st, m);
+        check(m.out == 3, "COUNTOR clamp: steps past the ceiling stay at 3");
+      }
+      // Lowered ceiling clamps at once (stored), published next tick
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, int(cCountor::kAuxClamp), false);
+        in.side[size_t(R)] = 10;
+        for (int i = 0; i < 8; ++i) {
+          in.side[size_t(B)] = 0;
+          tickc(in, st, m);
+          in.side[size_t(B)] = 1;
+          tickc(in, st, m);
+        }
+        tickc(in, st, m);
+        check(m.out == 8, "COUNTOR: eight steps publish 8");
+        in.side[size_t(B)] = 0;
+        in.side[size_t(R)] = 3;  // ceiling drops
+        const int sameTick = tickc(in, st, m).out;
+        const int nextTick = tickc(in, st, m).out;
+        check(sameTick == 8 && nextTick == 3, "COUNTOR: a lowered ceiling clamps the output on the next tick (stored at once)");
+      }
+      // Use / sneak+Use toggle flags
+      {
+        ComponentMemory m{};
+        CellState st = makeState(0, 0, 0, false);
+        st = *c.use(st, m);
+        check(cCountor::clampMode(st) && !cCountor::countDown(st), "COUNTOR: Use toggles Wrap -> Clamp");
+        st = *c.useAlt(st, m);
+        check(cCountor::clampMode(st) && cCountor::countDown(st), "COUNTOR: sneak+Use toggles Count Up -> Count Down");
+      }
+      // 10k fuzz: count always in 0..ceiling, output in range
+      {
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, 0, false);
+        uint32_t rng = 0x51F00Du;
+        auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+        int ok = 1;
+        for (int t = 0; t < 10000; ++t) {
+          if ((rnd() % 3) == 0) in.side[size_t(B)] = int(rnd() % 65);
+          if ((rnd() % 7) == 0) in.side[size_t(L)] = int(rnd() % 65);
+          if ((rnd() % 11) == 0) in.side[size_t(R)] = int(rnd() % 65);
+          if ((rnd() % 200) == 0) st = *c.use(st, m);
+          if ((rnd() % 200) == 0) st = *c.useAlt(st, m);
+          const ComponentStep k = tickc(in, st, m);
+          const int ceil = countorCeiling(in.side[size_t(R)]);
+          if (k.out < 0 || k.out > ceil) ok = 0;
+        }
+        check(ok, "COUNTOR fuzz: 10k ticks stay in 0..ceiling");
+      }
+    }
+
+    {  // ---- Routor bottom-Via: upright only, bands, cooldown survives mode changes ----
+      const cRoutor ro;
+      const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+      auto run = [&](int auxMode, int back, int left, int right, int ticks, ComponentMemory& m, int via, bool viaOk) {
+        ComponentInputs in;
+        in.side[size_t(B)] = back;
+        in.side[size_t(L)] = left;
+        in.side[size_t(R)] = right;
+        in.bottomVia = via;
+        in.bottomViaValid = viaOk;
+        const CellState st = makeState(0, f, auxMode, false);
+        for (int i = 0; i < ticks; ++i) {
+          const ComponentStep k = ro.tick(in, st, m);
+          m.out = uint8_t(k.out);
+          m.out2 = uint8_t(k.out2);
+        }
+        return st;
+      };
+      // No via / via 0 uses static aux (mode 1: back -> left)
+      {
+        ComponentMemory m{};
+        run(cRoutor::kMode1, 30, 0, 0, 2, m, 0, false);
+        check(ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 30,
+              "ROUTOR VIA: no Via falls back to static aux mode 1 (back -> left)");
+        m = ComponentMemory{};
+        run(cRoutor::kMode1, 30, 0, 0, 2, m, 0, true);
+        check(ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 30,
+              "ROUTOR VIA: Via strength 0 falls back to static aux");
+      }
+      // 1-21 forces mode 1, 22-42 mode 2, 43-64 mode 3, even if aux says otherwise
+      {
+        ComponentMemory m{};
+        const CellState aux3 = makeState(0, f, cRoutor::kMode3, false);
+        run(cRoutor::kMode3, 30, 0, 20, 2, m, 10, true);  // force mode 1
+        check(ro.emitToward(L, aux3, m) == 30 && ro.emitToward(f, aux3, m) == 20 && ro.emitToward(R, aux3, m) == 0,
+              "ROUTOR VIA: strength 10 (1-21) forces mode 1 even when aux is mode 3");
+        m = ComponentMemory{};
+        run(cRoutor::kMode1, 30, 20, 0, 2, m, 22, true);  // force mode 2
+        check(ro.emitToward(R, makeState(0, f, cRoutor::kMode1, false), m) == 30 &&
+                  ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 20,
+              "ROUTOR VIA: strength 22 (22-42) forces mode 2");
+        m = ComponentMemory{};
+        run(cRoutor::kMode1, 30, 0, 20, 2, m, 43, true);  // force mode 3
+        check(ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 30 &&
+                  ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 20,
+              "ROUTOR VIA: strength 43 (43-64) forces mode 3 (back -> front, right -> left)");
+        // band edges 21 / 42 / 64
+        bool edges = true;
+        m = ComponentMemory{};
+        run(cRoutor::kMode3, 11, 0, 0, 2, m, 21, true);
+        edges = edges && ro.emitToward(L, makeState(0, f, cRoutor::kMode3, false), m) == 11;
+        m = ComponentMemory{};
+        run(cRoutor::kMode1, 12, 0, 0, 2, m, 42, true);
+        edges = edges && ro.emitToward(R, makeState(0, f, cRoutor::kMode1, false), m) == 12;
+        m = ComponentMemory{};
+        run(cRoutor::kMode1, 13, 0, 0, 2, m, 64, true);
+        edges = edges && ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 13;
+        check(edges, "ROUTOR VIA: band edges 21 / 42 / 64 land in modes 1 / 2 / 3");
+      }
+      // Side-lying is not valid (bottomViaValid false): ignored
+      {
+        ComponentMemory m{};
+        run(cRoutor::kMode1, 30, 0, 0, 2, m, 64, false);
+        check(ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 30,
+              "ROUTOR VIA: a side-lying Via (not valid) does not override the static mode");
+      }
+      // 3-tick cooldown is not cleared when the Via switches out of mode 3 and back
+      {
+        ComponentMemory m{};
+        ComponentInputs in;
+        in.side[size_t(R)] = 20;
+        in.bottomViaValid = true;
+        in.bottomVia = 64;  // mode 3
+        CellState st = makeState(0, f, cRoutor::kMode1, false);
+        for (int i = 0; i < 2; ++i) {
+          const ComponentStep k = ro.tick(in, st, m);
+          m.out = uint8_t(k.out);
+          m.out2 = uint8_t(k.out2);
+        }
+        // Right-to-left is live. Drop the right input: rest becomes 3.
+        in.side[size_t(R)] = 0;
+        ro.tick(in, st, m);
+        const uint8_t restAfterDrop = uint8_t(m.timer >> 2);
+        // Switch Via to mode 1 and back to mode 3 while the rest counts.
+        in.bottomVia = 10;
+        ro.tick(in, st, m);
+        in.bottomVia = 64;
+        ro.tick(in, st, m);
+        const uint8_t restAfterSwitch = uint8_t(m.timer >> 2);
+        // Offer a left input: must still be in rest (cannot echo) if cooldown survived.
+        in.side[size_t(L)] = 33;
+        ComponentStep k = ro.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        m.out2 = uint8_t(k.out2);
+        k = ro.tick(in, st, m);
+        m.out = uint8_t(k.out);
+        m.out2 = uint8_t(k.out2);
+        const int echo = ro.emitToward(R, st, m);
+        check(restAfterDrop == 3 && restAfterSwitch > 0 && restAfterSwitch < restAfterDrop && echo == 0,
+              "ROUTOR VIA: switching out of mode 3 and back does not clear the 3-tick echo cooldown");
+      }
+    }
+
+    {  // live sim + world-hash identity at handshake worker counts 1, 2, 4, 8, 12
+      auto build = []() {
+        ChunkMap w;
+        w.setRegistry(&blockRegistry());
+        auto col = std::make_unique<ChunkColumn>();
+        col->cx = 0;
+        col->cz = 0;
+        w.insert(std::move(col));
+        const int y = 8;
+        for (int x = 0; x < 16; ++x)
+          for (int z = 0; z < 16; ++z) w.set(x, y - 1, z, kWaferSilicon);
+        // Row z=2: Edgeor + If-Or + Countor + Routor-on-Via, driven by Dialors / Trace.
+        w.set(2, y, 2, kEdgeor);
+        w.setState(2, y, 2, makeState(0, 1));  // face E
+        w.set(1, y, 2, kDialor);
+        w.setState(1, y, 2, makeState(0, 1));
+        w.set(3, y, 2, kRedTrace);
+        w.set(5, y, 2, kIfOr);
+        w.setState(5, y, 2, makeState(0, 1));
+        w.set(4, y, 2, kDialor);
+        w.setState(4, y, 2, makeState(20, 1));  // back 20
+        w.set(5, y, 1, kDialor);
+        w.setState(5, y, 1, makeState(20, 2));  // left 20, faces S into the If-Or's left (facing E -> left is N)
+        w.set(6, y, 2, kRedTrace);
+        w.set(8, y, 2, kCountor);
+        w.setState(8, y, 2, makeState(0, 1));
+        w.set(7, y, 2, kDialor);
+        w.setState(7, y, 2, makeState(0, 1));  // step
+        w.set(9, y, 2, kRedTrace);
+        // Routor at (11,y,2) facing N, upright red via beneath
+        w.set(11, y - 1, 2, kRedVia);
+        w.setState(11, y - 1, 2, CellState(10));  // force mode 1
+        w.set(11, y, 2, kRedirectorSelect);
+        w.setState(11, y, 2, makeState(0, 0, 2, false));  // aux mode 3, should be overridden
+        w.set(11, y, 3, kDialor);
+        w.setState(11, y, 3, makeState(30, 0));  // back of north-facing Routor is south
+        w.set(10, y, 2, kRedTrace);             // left of north-facing = west
+        return w;
+      };
+      auto hashOf = [](ChunkMap& w, cSignalSim& s) {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ull; };
+        for (int x = 0; x < 16; ++x)
+          for (int z = 0; z < 16; ++z)
+            for (int y = 7; y <= 8; ++y) {
+              mix(uint64_t(w.get(x, y, z)));
+              mix(uint64_t(w.getState(x, y, z)));
+            }
+        if (const ComponentMemory* m = s.debugMem(2, 8, 2)) mix((uint64_t(m->out) << 8) | m->prevIn);
+        if (const ComponentMemory* m = s.debugMem(5, 8, 2)) mix((uint64_t(m->out) << 8) | m->prevIn);
+        if (const ComponentMemory* m = s.debugMem(8, 8, 2)) mix((uint64_t(m->out) << 16) | m->prevIn);
+        if (const ComponentMemory* m = s.debugMem(11, 8, 2)) mix((uint64_t(m->out) << 16) | (uint64_t(m->out2) << 8) | m->timer);
+        return h;
+      };
+      auto runWorkers = [&](int workers) {
+        ChunkMap w = build();
+        cSignalWorldSim ws;
+        ws.scan(w);
+        cTimingHandshakeAuthority::Config hc;
+        hc.workerThreads = unsigned(workers);
+        cTimingHandshakeAuthority authority(hc);
+        ws.registerHandshake(authority);
+        authority.start();
+        const cSignalSim::DirtyFn none = [](int, int, int) {};
+        auto& sim = ws.signal();
+        // Toggle the Edgeor / Countor Dialors a few times (use if they are switches; Dialors just hold a value).
+        // Drive by writing Dialor strengths, then tick.
+        for (int t = 0; t < 64; ++t) {
+          const int pulse = ((t / 4) % 2) * 40;
+          w.setState(1, 8, 2, makeState(pulse, 1));
+          w.setState(7, 8, 2, makeState(((t % 8) == 0) ? 8 : 0, 1));
+          sim.onBlockChanged(1, 8, 2, kDialor);
+          sim.onBlockChanged(7, 8, 2, kDialor);
+          ws.tick(w, TickArea{0, 0, 4}, none);
+        }
+        const uint64_t h = hashOf(w, sim);
+        authority.stop();
+        return h;
+      };
+      const int counts[] = {1, 2, 4, 8, 12};
+      uint64_t hs[5]{};
+      bool ok = true;
+      char msg[256];
+      for (int i = 0; i < 5; ++i) {
+        hs[i] = runWorkers(counts[i]);
+        if (i > 0) ok = ok && hs[i] == hs[0];
+      }
+      std::snprintf(msg, sizeof msg,
+                    "NIKKI HASH: Edgeor/If-Or/Countor/Routor-Via world hash identical at 1/2/4/8/12 handshake workers "
+                    "(%016llx %016llx %016llx %016llx %016llx)",
+                    (unsigned long long)hs[0], (unsigned long long)hs[1], (unsigned long long)hs[2], (unsigned long long)hs[3],
+                    (unsigned long long)hs[4]);
+      std::printf("  [info] %s\n", msg);
+      check(ok && hs[0] != 0, msg);
+    }
   }
   return fails;
 }

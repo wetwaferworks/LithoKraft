@@ -1714,6 +1714,13 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
       if (roleOf(blockRegistry().def(w.get(nx, ny, nz))) == SimRole::Pushor && (stAux(w.getState(nx, ny, nz)) & 1u)) in.pushQuasi = true;
     }
   }
+  if (w.get(x, y, z) == kRedirectorSelect) {  // 2026-12-02: Routor bottom-Via override (upright only)
+    const BlockId below = w.get(x, y - 1, z);
+    if (viaAxis(below) == 0) {
+      in.bottomViaValid = true;
+      in.bottomVia = std::min(stValue(w.getState(x, y - 1, z)), kMaxSignal);
+    }
+  }
   if (role == SimRole::Watchor) {  // B9 2026-11-12 (JD): the eye watches the one cell directly ahead (front)
     const int wf = stFacing(w.getState(x, y, z));
     const int fx = x + kDirX[wf], fz = z + kDirZ[wf];

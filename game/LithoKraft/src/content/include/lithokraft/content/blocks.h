@@ -34,6 +34,9 @@ extern const BlockId kSwivelor;  ///< B9 2026-11-12 (JD): Swivelor (revised), ro
 extern const BlockId kPushor;  ///< B9 2026-11-12 (JD): Pushor, row B honeycomb face; power + quasi-connectivity only, extension distance OPEN
 extern const BlockId kBitor;  ///< B9 2026-11-12 (JD): Bitor, row B op readout; control 0 = AND (16/32/64 unconfirmed)
 extern const BlockId kWatchor;  ///< B9 2026-11-12 (JD): Watchor, row B eye cube; fires 64 out the back for one tick on a change ahead
+extern const BlockId kEdgeor;  ///< 2026-12-02: Edgeor, rising/falling/both 1-tick pulse
+extern const BlockId kIfOr;  ///< 2026-12-02: If-Or, colourless compare, 64 or 0
+extern const BlockId kCountor;  ///< 2026-12-02: Countor, event-driven 0-64 counter
 extern const BlockId kFusorSum;  ///< PlayN (JD): Fusor adder (old Fusor id = kFusor = Breakor)
 extern const BlockId kRedirectorSelect;  ///< 2026-11-04 (JD t4302u): Redirector (selected input -> front); kRedirector = Multiplexor
 extern const BlockId kRandor;  ///< 2026-10-31 (JD): random range block
@@ -172,7 +175,7 @@ enum class SimRole : uint16_t {
   None, Wire, Torch, Lamp, ColorLamp,
   Repeator, Thresholdor, Redirector, Pulsor, Memor, Latchor, Switch, cButton, Keyboard, Tone, Catchor,
   cSignalTransmittor, cSignalReceivor, cDish, cOverclockor, Lithographor, Chipor, cPortor, cFusor,
-  Etchor, Randor, cFusorSum, Dividor, Dialor, Watchor, Bitor, Pushor, Swivelor,  // Swivelor + Pushor appended B9 2026-11-12 (JD); Bitor appended B9 2026-11-12 (JD); Watchor appended B9 2026-11-12 (JD); Dialor appended 2026-11-11 (JD); Dividor appended 2026-11-05 (JD); cFusorSum appended PlayN; Randor appended 2026-10-31; Etchor appended 2026-10-13 (wiring pass B6): never insert mid-enum -- values are registry data
+  Etchor, Randor, cFusorSum, Dividor, Dialor, Watchor, Bitor, Pushor, Swivelor, Countor, IfOr, Edgeor,  // Edgeor + IfOr + Countor appended 2026-12-02; Swivelor + Pushor appended B9 2026-11-12 (JD); Bitor appended B9 2026-11-12 (JD); Watchor appended B9 2026-11-12 (JD); Dialor appended 2026-11-11 (JD); Dividor appended 2026-11-05 (JD); cFusorSum appended PlayN; Randor appended 2026-10-31; Etchor appended 2026-10-13 (wiring pass B6): never insert mid-enum -- values are registry data
 };
 constexpr SimRole roleOf(const BlockDef& d) { return SimRole(d.role); }
 /// Lets content code compare the engine's raw BlockDef::role with a SimRole (found by ADL).

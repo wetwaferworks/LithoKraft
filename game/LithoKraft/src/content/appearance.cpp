@@ -235,7 +235,8 @@ bool tracePortFaces(const BlockDef& nd, CellState s, int side) {
     case SimRole::Repeator:
     case SimRole::Dividor:  // 2026-11-05: back in, front out
     case SimRole::Dialor:   // 2026-11-11: front out, back inhibit; east/west inert
-    case SimRole::Latchor: return side == f || side == dirBack(f);
+    case SimRole::Latchor:
+    case SimRole::Edgeor: return side == f || side == dirBack(f);  // 2026-12-02: back in, front out
     case SimRole::Swivelor: return false;  // B9 2026-11-12: no port decided (side wells reserved, OPEN)
     case SimRole::Pushor: return side != f;  // B9 2026-11-12: every face but the front (resin pushing face)
     case SimRole::Watchor: return side == dirBack(f);  // B9 2026-11-12: back out only (front = eye, not a Trace port); sides none
@@ -358,6 +359,10 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       }
       break;
     case SimRole::Pulsor: set("pulsor", "pulsor", on ? "firing" : "idle", "idle"); break;
+    case SimRole::Edgeor:
+    case SimRole::IfOr:
+    case SimRole::Countor:
+      return false;  // 2026-12-02: placeholder box until CloudAtlas models land
     case SimRole::Latchor: set("fast_latch", "latchor", on ? "on" : "off", "off");
       L.model = std::string("latchor_") + (on ? "on" : "off");
       L.roX = 52; L.roY = 37; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : kMaxSignal; L.lit = on; break;

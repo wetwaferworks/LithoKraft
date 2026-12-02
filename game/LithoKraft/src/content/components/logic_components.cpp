@@ -12,6 +12,9 @@
 #include "pushor.h"  // B9 2026-11-12 (JD)
 #include "swivelor.h"  // B9 2026-11-12 (JD)
 #include "routor.h"  // PlayB (JD t4343u): the Redirector became the Routor
+#include "edgeor.h"  // 2026-12-02: Edgeor
+#include "ifor.h"  // 2026-12-02: If-Or
+#include "countor.h"  // 2026-12-02: Countor
 #include "randor.h"  // 2026-10-31 (JD): Randor  // 2026-10-31: cLatchor (was cFastLatch)
 #include "lithokraft/content/repeator.h"  // Cortana 2026-10-15 2215
 #include "lithokraft/content/signal.h"
@@ -627,6 +630,9 @@ void registerLogic(const Registrar& add) {
   add("swivelor", std::make_unique<cSwivelor>());  // B9 2026-11-12 (JD): Swivelor, row B (no control port: wells OPEN)
   add("randor", std::make_unique<cRandor>());
   add("routor", std::make_unique<cRoutor>());  // PlayB (JD t4343u): was redirector_select  // 2026-11-04 (JD t4302u)  // 2026-10-31 (JD): random range block  // 2026-10-25 roadmap 7
+  add("edgeor", std::make_unique<cEdgeor>());  // 2026-12-02: Edgeor
+  add("ifor", std::make_unique<cIfOr>());  // 2026-12-02: If-Or
+  add("countor", std::make_unique<cCountor>());  // 2026-12-02: Countor
 }
 
 }  // namespace lithokraft::components
