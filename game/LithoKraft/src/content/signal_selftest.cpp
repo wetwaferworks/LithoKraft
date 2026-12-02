@@ -19,6 +19,7 @@
 #include "components/ifor.h"  // 2026-12-02
 #include "components/countor.h"  // 2026-12-02
 #include "components/pin_bands.h"  // 2026-12-02: pin-band tables from kMaxSignal
+#include "signal_u8_selftest.h"  // 2026-12-02: 8-bit Trace (LK_SIGNAL_U8) harness, Mr Data
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
 #include <format>
@@ -4748,6 +4749,7 @@ int runSignalSelfTest() {
       check(ok && hs[0] != 0, msg);
     }
   }
+  fails += runSignalU8SelfTest();  // 2026-12-02: 8-bit Trace harness (signal_u8_selftest.h)
   return fails;
 }
 
