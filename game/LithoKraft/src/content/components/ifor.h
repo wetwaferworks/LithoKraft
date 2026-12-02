@@ -1,4 +1,5 @@
-// If-Or (Nikki Neon / Cortana sheet, 2026-12-02). Engine id lithokraft:ifor. Spelling is If-Or (IFOR in logs).
+// Iffor (Nikki Neon / Cortana sheet, 2026-12-02). Engine id lithokraft:ifor (unchanged, saves stay compatible).
+// Player-facing name is Iffor (JD 2026-12-02). Asset filenames stay ifor_*. IFOR in logs.
 #pragma once
 #include <string>
 #include "components.h"

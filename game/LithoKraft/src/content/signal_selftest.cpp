@@ -3460,9 +3460,11 @@ int runSignalSelfTest() {
 #endif
   }
   {  // B9 2026-11-12 (JD Pushor, row B honeycomb face; design session section 8 + CloudAtlas pack README).
-     // STATED: front = resin pushing face (no wire, reads nothing); back / east / west / top / bottom read soft + hard
-     // power; quasi: a hard-powered Pushor soft-powers adjacent Pushors (6 sides); push limit 32.
-     // OPEN (not tested, not sealed): extension distance, spit / push / retract, immovable blocks, resin assemblies.
+     // STATED (JD 2026-12-02): front = resin pushing face (no wire, reads nothing); back / east / west / bottom
+     // read direct soft + hard power. NO quasi-connectivity: the block above, two-high, diagonal, BUD-style
+     // updates, and adjacent hard-powered Pushors do not power it. Push limit 32 (recorded; no push yet).
+     // OPEN (not sealed): extension distance / spit / push / retract motion, immovable blocks, resin assemblies.
+     // "Extends" / "retracts" below mean the powered (on) / unpowered (off) state; nothing moves.
     const cCompBehavior* pb = cBehaviorCatalog::get().component(kPushor);
     const auto pid = blockRegistry().findById("lithokraft:pushor");
     const BlockDef& pd = blockRegistry().def(kPushor);
@@ -3482,21 +3484,20 @@ int runSignalSelfTest() {
         ComponentInputs fr; fr.side[f] = kMaxSignal;
         faces = faces && !stOn(run(fr).state);
         ComponentInputs tp; tp.top = 3; ComponentInputs vt; vt.pushVert = 9;
-        faces = faces && stOn(run(tp).state) && stOn(run(vt).state);
+        faces = faces && !stOn(run(tp).state) && stOn(run(vt).state);
       }
-      check(faces, "PUSHOR: back, east, west, top (wire / block above) and bottom (block below) power it; the front pushing face reads nothing");
+      check(faces, "PUSHOR: back, east, west and bottom (block below) power it; the front pushing face and the top (wire / block above) do not");
       ComponentInputs q; q.pushQuasi = true;
       ComponentInputs h; h.side[dirBack(0)] = 64; h.pushHard = true;
       ComponentMemory mq{}, mh{};
       const ComponentStep kq = pb->tick(q, makeState(0, 0), mq), kh = pb->tick(h, makeState(0, 0), mh);
       int emits = 0;
       for (int d = 0; d < 4; ++d) emits += pb->emitToward(d, kh.state, mh);
-      check(stOn(kq.state) && !(stAux(kq.state) & components::kPushorAuxHard) && stOn(kh.state) && (stAux(kh.state) & components::kPushorAuxHard) &&
-                kh.out == 0 && emits == 0,
-            "PUSHOR: quasi power turns it on without making it hard powered; it emits no signal on any side");
+      check(!stOn(kq.state) && stOn(kh.state) && (stAux(kh.state) & components::kPushorAuxHard) && kh.out == 0 && emits == 0,
+            "PUSHOR: quasi power does not turn it on (QC removed); hard power does, and it emits no signal on any side");
     }
-    {  // live sim: a Dialor drives P1's west face (hard). P2 (east of P1) and P3 (above P1) follow by quasi; P4 (east of P2) does
-       // not (no chain). P5 is fed by a Trace (soft): it powers, but its neighbour P6 stays off.
+    {  // live sim: a Dialor drives P1's west face (hard). P2 (east of P1) and P3 (above P1) stay off (QC removed);
+       // P4 stays off. P5 is fed by a Trace (soft): it powers; neighbour P6 stays off.
       ChunkMap pw;
       pw.setRegistry(&blockRegistry());
       { auto col = std::make_unique<ChunkColumn>(); col->cx = 0; col->cz = 0; pw.insert(std::move(col)); }
@@ -3521,14 +3522,131 @@ int runSignalSelfTest() {
       auto hard = [&](int x, int y, int z) { return (stAux(pw.getState(x, y, z)) & components::kPushorAuxHard) != 0; };
       std::printf("  pushor live: P1 %d/%d P2 %d/%d P3 %d/%d P4 %d  P5 %d/%d P6 %d (on/hard)\n", on(8, py, 4), hard(8, py, 4), on(9, py, 4), hard(9, py, 4),
                   on(8, py + 1, 4), hard(8, py + 1, 4), on(10, py, 4), on(8, py, 10), hard(8, py, 10), on(9, py, 10));
-      check(on(8, py, 4) && hard(8, py, 4) && on(9, py, 4) && !hard(9, py, 4) && on(8, py + 1, 4) && !hard(8, py + 1, 4) && !on(10, py, 4),
-            "PUSHOR LIVE: a component driving a Trace face hard-powers it; adjacent Pushors (side and above) follow by quasi, one step only");
-      check(on(8, py, 10) && !hard(8, py, 10) && !on(9, py, 10), "PUSHOR LIVE: a Trace soft-powers a Pushor; a soft-powered Pushor gives no quasi power");
+      check(on(8, py, 4) && hard(8, py, 4) && !on(9, py, 4) && !on(8, py + 1, 4) && !on(10, py, 4),
+            "PUSHOR LIVE: a component driving a Trace face hard-powers it; adjacent Pushors (side and above) stay off (no quasi-connectivity)");
+      check(on(8, py, 10) && !hard(8, py, 10) && !on(9, py, 10),
+            "PUSHOR LIVE: a Trace soft-powers a Pushor; a neighbour stays off (no quasi-connectivity)");
       check(pw.get(8, py, 9) == kCeramic && pw.get(8, py, 8) == kAir && pw.get(8, py, 10) == kPushor,
             "PUSHOR LIVE: nothing moves while powered (extension distance is OPEN; no extend / spit / retract in this build)");
       cSignalSim::LithoStats lst;
       check(!ps.lithoCompile(pw, 0, py - 1, 0, 15, py + 2, 15, &lst) && !ps.lithoActive(),
             "PUSHOR: a lithography box holding a Pushor does not compile (vertical / quasi inputs are not on the chip); the live sim keeps it");
+    }
+    {  // 2026-12-02 (JD): direct hard/soft extend (on); power only from the block above / two-high / diagonal does not;
+       // removing direct power retracts (off). Physical motion is still OPEN.
+      ChunkMap qw;
+      qw.setRegistry(&blockRegistry());
+      { auto col = std::make_unique<ChunkColumn>(); col->cx = 0; col->cz = 0; qw.insert(std::move(col)); }
+      const int qy = 20;
+      for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) qw.set(x, qy - 1, z, kWaferSilicon);
+      auto qput = [&](int x, int y, int z, BlockId b, CellState s) { qw.set(x, y, z, b); qw.setState(x, y, z, s); };
+      qput(7, qy, 2, kDialor, makeState(40, 1));   // faces E, hard into PA
+      qput(8, qy, 2, kPushor, makeState(0, 0));    // PA direct hard
+      qput(6, qy, 5, kDialor, makeState(40, 1));
+      qw.set(7, qy, 5, kRedTrace);
+      qput(8, qy, 5, kPushor, makeState(0, 0));    // PB direct soft
+      qput(8, qy, 8, kPushor, makeState(0, 0));    // PC: stone above, Dialor hard-powers that stone
+      qput(8, qy + 1, 8, kStone, 0);
+      qput(7, qy + 1, 8, kDialor, makeState(40, 1));
+      qput(8, qy, 11, kPushor, makeState(0, 0));   // PT: powered Trace sitting on top
+      qput(7, qy + 1, 11, kDialor, makeState(40, 1));
+      qw.set(8, qy + 1, 11, kRedTrace);
+      qput(4, qy, 8, kPushor, makeState(0, 0));    // PD: Dialor two-high, air in between
+      qput(4, qy + 2, 8, kDialor, makeState(40, 1));
+      qput(4, qy, 11, kPushor, makeState(0, 0));   // PE: powered Trace diagonal (one east, one up)
+      qw.set(5, qy + 1, 11, kRedTrace);
+      qput(6, qy + 1, 11, kDialor, makeState(40, 3));  // faces W into the Trace
+      cSignalSim qs;
+      qs.scan(qw);
+      const cSignalSim::DirtyFn qnone = [](int, int, int) {};
+      for (int i = 0; i < 10; ++i) qs.tick(qw, 0, 0, 100, qnone);
+      auto qon = [&](int x, int y, int z) { return stOn(qw.getState(x, y, z)); };
+      auto qhard = [&](int x, int y, int z) { return (stAux(qw.getState(x, y, z)) & components::kPushorAuxHard) != 0; };
+      std::printf("  pushor nocq: hard %d/%d soft %d/%d above %d topwire %d twohigh %d diag %d\n",
+                  qon(8, qy, 2), qhard(8, qy, 2), qon(8, qy, 5), qhard(8, qy, 5),
+                  qon(8, qy, 8), qon(8, qy, 11), qon(4, qy, 8), qon(4, qy, 11));
+      check(qon(8, qy, 2) && qhard(8, qy, 2), "PUSHOR: powered directly (hard) extends (on); physical motion still OPEN");
+      check(qon(8, qy, 5) && !qhard(8, qy, 5), "PUSHOR: powered directly (soft) extends (on)");
+      check(!qon(8, qy, 8) && !qon(8, qy, 11), "PUSHOR: power only from the block above (hard-powered stone, or a Trace on top) does not extend");
+      check(!qon(4, qy, 8), "PUSHOR: power only from two-high does not extend");
+      check(!qon(4, qy, 11), "PUSHOR: power only from a diagonal neighbour does not extend");
+      qw.setState(7, qy, 2, makeState(0, 1));
+      qs.onBlockChanged(7, qy, 2, kDialor);
+      for (int i = 0; i < 10; ++i) qs.tick(qw, 0, 0, 100, qnone);
+      check(!qon(8, qy, 2), "PUSHOR: removing direct power retracts (off)");
+      check(qw.get(8, qy, 2) == kPushor, "PUSHOR: retract leaves the Pushor in place (extension distance still OPEN)");
+    }
+    {  // determinism: Pushor world hash identical at 1/2/4/8/12 handshake workers
+      auto build = []() {
+        ChunkMap w;
+        w.setRegistry(&blockRegistry());
+        auto col = std::make_unique<ChunkColumn>();
+        col->cx = 0; col->cz = 0; w.insert(std::move(col));
+        const int y = 8;
+        for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) w.set(x, y - 1, z, kWaferSilicon);
+        w.set(3, y, 2, kDialor); w.setState(3, y, 2, makeState(40, 1));
+        w.set(4, y, 2, kPushor); w.setState(4, y, 2, makeState(0, 0));          // hard
+        w.set(5, y, 2, kPushor); w.setState(5, y, 2, makeState(0, 0));          // side, must stay off
+        w.set(4, y + 1, 2, kPushor); w.setState(4, y + 1, 2, makeState(0, 0));  // above hard, must stay off
+        w.set(7, y, 2, kDialor); w.setState(7, y, 2, makeState(40, 1));
+        w.set(8, y, 2, kRedTrace);
+        w.set(9, y, 2, kPushor); w.setState(9, y, 2, makeState(0, 0));          // soft
+        w.set(4, y, 6, kPushor); w.setState(4, y, 6, makeState(0, 0));
+        w.set(4, y + 1, 6, kStone);
+        w.set(3, y + 1, 6, kDialor); w.setState(3, y + 1, 6, makeState(40, 1));  // block above
+        w.set(8, y, 6, kPushor); w.setState(8, y, 6, makeState(0, 0));
+        w.set(8, y + 2, 6, kDialor); w.setState(8, y + 2, 6, makeState(40, 1));  // two-high
+        w.set(12, y, 6, kPushor); w.setState(12, y, 6, makeState(0, 0));
+        w.set(13, y + 1, 6, kRedTrace);
+        w.set(14, y + 1, 6, kDialor); w.setState(14, y + 1, 6, makeState(40, 3));  // diagonal
+        return w;
+      };
+      auto hashOf = [](ChunkMap& w) {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ull; };
+        for (int x = 0; x < 16; ++x)
+          for (int z = 0; z < 16; ++z)
+            for (int y = 7; y <= 10; ++y) { mix(uint64_t(w.get(x, y, z))); mix(uint64_t(w.getState(x, y, z))); }
+        return h;
+      };
+      auto runWorkers = [&](int workers) {
+        ChunkMap w = build();
+        cSignalWorldSim ws;
+        ws.scan(w);
+        cTimingHandshakeAuthority::Config hc;
+        hc.workerThreads = unsigned(workers);
+        cTimingHandshakeAuthority authority(hc);
+        ws.registerHandshake(authority);
+        authority.start();
+        const cSignalSim::DirtyFn none = [](int, int, int) {};
+        auto& sim = ws.signal();
+        for (int t = 0; t < 64; ++t) {
+          const int pulse = ((t / 4) % 2) * 40;
+          w.setState(3, 8, 2, makeState(pulse, 1));
+          w.setState(7, 8, 2, makeState(pulse, 1));
+          sim.onBlockChanged(3, 8, 2, kDialor);
+          sim.onBlockChanged(7, 8, 2, kDialor);
+          ws.tick(w, TickArea{0, 0, 4}, none);
+        }
+        const uint64_t h = hashOf(w);
+        authority.stop();
+        return h;
+      };
+      const int counts[] = {1, 2, 4, 8, 12};
+      uint64_t hs[5]{};
+      bool ok = true;
+      char msg[256];
+      for (int i = 0; i < 5; ++i) {
+        hs[i] = runWorkers(counts[i]);
+        if (i > 0) ok = ok && hs[i] == hs[0];
+      }
+      std::snprintf(msg, sizeof msg,
+                    "PUSHOR HASH: world hash identical at 1/2/4/8/12 handshake workers "
+                    "(%016llx %016llx %016llx %016llx %016llx)",
+                    (unsigned long long)hs[0], (unsigned long long)hs[1], (unsigned long long)hs[2],
+                    (unsigned long long)hs[3], (unsigned long long)hs[4]);
+      std::printf("  [info] %s\n", msg);
+      check(ok && hs[0] != 0, msg);
     }
     check(cComponentModels::instance().find("pushor_retracted") != nullptr && !cComponentModels::instance().find("pushor_retracted")->quads.empty(),
           "PUSHOR ART: CloudAtlas row B retracted model (honeycomb face) loads in the v2 component models");
@@ -4074,9 +4192,9 @@ int runSignalSelfTest() {
     {  // ---- If-Or ----
       const cIfOr io;
       check(io.delayTicks(0, 0, 0) == 1 && !io.queuedOutput(), "IF-OR: 1-tick own delay line");
-      check(cBehaviorCatalog::get().component(kIfOr) != nullptr && std::string(blockRegistry().def(kIfOr).name) == "If-Or" &&
+      check(cBehaviorCatalog::get().component(kIfOr) != nullptr && std::string(blockRegistry().def(kIfOr).name) == "Iffor" &&
                 playerUsable(blockRegistry(), kIfOr),
-            "IF-OR: lithokraft:ifor registered as If-Or and reachable (Use cycles the static op)");
+            "IF-OR: lithokraft:ifor registered as Iffor and reachable (Use cycles the static op)");
       // Band table exact boundaries
       bool bands = true;
       bands = bands && iforOpFor(0, 3) == 3;  // 0 uses static

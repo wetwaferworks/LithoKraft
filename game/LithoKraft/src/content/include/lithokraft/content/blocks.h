@@ -31,11 +31,11 @@ extern const BlockId kLatchor;
 extern const BlockId kDividor;  ///< 2026-11-05 (JD): Dividor, front = floor(back / 2)
 extern const BlockId kDialor;  ///< 2026-11-11 (JD): Dialor, independent 1..64 source, back inhibit
 extern const BlockId kSwivelor;  ///< B9 2026-11-12 (JD): Swivelor (revised), row B gear ring + resin mount; no control port (wells OPEN)
-extern const BlockId kPushor;  ///< B9 2026-11-12 (JD): Pushor, row B honeycomb face; power + quasi-connectivity only, extension distance OPEN
+extern const BlockId kPushor;  ///< B9 2026-11-12 / 2026-12-02 (JD): Pushor, row B honeycomb face; direct soft/hard power only (no QC), extension distance OPEN
 extern const BlockId kBitor;  ///< B9 2026-11-12 (JD): Bitor, row B op readout; control 0 = AND (16/32/64 unconfirmed)
 extern const BlockId kWatchor;  ///< B9 2026-11-12 (JD): Watchor, row B eye cube; fires 64 out the back for one tick on a change ahead
 extern const BlockId kEdgeor;  ///< 2026-12-02: Edgeor, rising/falling/both 1-tick pulse
-extern const BlockId kIfOr;  ///< 2026-12-02: If-Or, colourless compare, 64 or 0
+extern const BlockId kIfOr;  ///< 2026-12-02: Iffor (display), id lithokraft:ifor, colourless compare, 64 or 0
 extern const BlockId kCountor;  ///< 2026-12-02: Countor, event-driven 0-64 counter
 extern const BlockId kFusorSum;  ///< PlayN (JD): Fusor adder (old Fusor id = kFusor = Breakor)
 extern const BlockId kRedirectorSelect;  ///< 2026-11-04 (JD t4302u): Redirector (selected input -> front); kRedirector = Multiplexor

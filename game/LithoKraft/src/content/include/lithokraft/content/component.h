@@ -60,12 +60,12 @@ struct ComponentInputs {
   BlockId watchId = 0;
   CellState watchState = 0;
   bool watchValid = false;
-  /// B9 2026-11-12 (JD): Pushor only -- soft / hard power of the blocks above and below (its top / bottom
-  /// faces), whether a component output drives straight into a Trace face (hard powered), and whether an
-  /// adjacent (6 sides) Pushor was hard powered last tick (quasi-connectivity).
+  /// B9 2026-11-12 / 2026-12-02 (JD): Pushor only -- soft / hard power of the block directly below
+  /// (pushVert; the bottom face), and whether a component output drives straight into a Trace face
+  /// (pushHard). pushQuasi is retired (JD 2026-12-02: no quasi-connectivity) and is no longer filled.
   int pushVert = 0;
   bool pushHard = false;
-  bool pushQuasi = false;
+  bool pushQuasi = false;  // retired 2026-12-02; left in the struct, always false
   /// 2026-12-02: Routor only -- strength carried by an upright Via directly beneath (viaAxis 0).
   /// bottomViaValid is false when there is no such Via (side-lying does not count).
   int bottomVia = 0;

@@ -626,7 +626,7 @@ void registerLogic(const Registrar& add) {
   add("dialor", std::make_unique<cDialor>());  // 2026-11-11 (JD)
   add("watchor", std::make_unique<cWatchor>());  // B9 2026-11-12 (JD): Watchor, row B
   add("bitor", std::make_unique<cBitor>());  // B9 2026-11-12 (JD): Bitor, row B (AND at 0 only)
-  add("pushor", std::make_unique<cPushor>());  // B9 2026-11-12 (JD): Pushor, row B (power + quasi only; distance OPEN)
+  add("pushor", std::make_unique<cPushor>());  // B9 2026-11-12 / 2026-12-02 (JD): Pushor, row B (direct soft/hard power only, no QC; distance OPEN)
   add("swivelor", std::make_unique<cSwivelor>());  // B9 2026-11-12 (JD): Swivelor, row B (no control port: wells OPEN)
   add("randor", std::make_unique<cRandor>());
   add("routor", std::make_unique<cRoutor>());  // PlayB (JD t4343u): was redirector_select  // 2026-11-04 (JD t4302u)  // 2026-10-31 (JD): random range block  // 2026-10-25 roadmap 7

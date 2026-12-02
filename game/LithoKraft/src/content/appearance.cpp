@@ -541,6 +541,7 @@ bool cLithoKraftAppearance::shapedRender(const BlockDef& def) const {
           r == SimRole::Bitor ||  // B9 2026-11-12 (JD): row B op readout v2 model
           r == SimRole::Pushor ||  // B9 2026-11-12 (JD): row B honeycomb face v2 model (retracted)
           r == SimRole::Swivelor ||  // B9 2026-11-12 (JD): row B gear ring + resin mount v2 model
+          r == SimRole::Edgeor || r == SimRole::IfOr || r == SimRole::Countor ||  // 2026-12-02: v2 models (else the mesher draws opaque cubes that sample the atlas as black)
           (viaShaped(def) && componentsV2()) ||  // B9 2026-11-12 (JD): Via B lattice cage + auto-elbow
           (r == SimRole::cFusor && fusorSlab()) ||
           ((r == SimRole::Switch || r == SimRole::cButton) && componentsV2()));  // PlayB: v2 Switch / Button (floor)  // 2026-10-24 (JD approved placeholder): CloudAtlas fastlatch.json, out N + in S pads  // 2026-10-24 (JD): Keyboard = repeater-size slab (CloudAtlas keyboard.json)
@@ -1241,7 +1242,7 @@ int pickShapeBoxes(const litholattice::ChunkMap& w, const litholattice::cBlockRe
     if (r == SimRole::Keyboard) { add(14, 2, 6, 16, 3, 10, f); return n; }
     if (r == SimRole::Memor) { add(4, 2, 4, 12, 3, 12, f); return n; }
     add(6, 2, 14, 10, 3, 16, f);  // input pad
-    if (r == SimRole::Redirector || r == SimRole::Thresholdor) { add(0, 2, 6, 2, 3, 10, f); add(14, 2, 6, 16, 3, 10, f); }
+    if (r == SimRole::Redirector || r == SimRole::Thresholdor || r == SimRole::IfOr || r == SimRole::Countor) { add(0, 2, 6, 2, 3, 10, f); add(14, 2, 6, 16, 3, 10, f); }  // Iffor and Countor have west/east ports; Edgeor does not
     if (r == SimRole::Thresholdor && (stAux(st) & 1)) add(4, 2, 7, 12, 3, 9, f);
     if (r == SimRole::Pulsor) add(6, 2, 6, 10, 3, 10, f);
     return n;

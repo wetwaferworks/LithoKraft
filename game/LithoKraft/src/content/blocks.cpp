@@ -293,7 +293,7 @@ cBlockReg& mutableRegistry() {
   r.add(def("lithokraft:maze_exit", "Maze Exit", kTerrain, S::Cube, "lamp", "on_off", R::Lamp, 0, 0, 40));
   // 2026-12-02 (Nikki Neon / Cortana sheet, JD go): Edgeor, If-Or, Countor. Appended (stable ids).
   r.add(def("lithokraft:edgeor", "Edgeor", kDir | kInteractive, S::Cube, "edgeor", "edgeor", R::Edgeor, 0, 0, 45));
-  r.add(def("lithokraft:ifor", "If-Or", kDir | kInteractive, S::Cube, "ifor", "ifor", R::IfOr, 0, 0, 45));
+  r.add(def("lithokraft:ifor", "Iffor", kDir | kInteractive, S::Cube, "ifor", "ifor", R::IfOr, 0, 0, 45));  // display Iffor (JD 2026-12-02); id and assets stay ifor
   r.add(def("lithokraft:countor", "Countor", kDir | kInteractive, S::Cube, "countor", "countor", R::Countor, 0, 0, 45));
     // Save migration: pre-rename ids remap to the -OR names (2026-10-10).
     r.addAlias("lithokraft:pulsar", "lithokraft:pulsor");

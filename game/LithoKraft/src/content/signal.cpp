@@ -1698,20 +1698,17 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
         in.repSides = uint8_t(in.repSides | (1u << d));
     }
   }
-  if (role == SimRole::Pushor) {  // B9 2026-11-12 (JD): Pushor power sensing (all faces but the front) + quasi-connectivity
+  if (role == SimRole::Pushor) {  // 2026-12-02 (JD): direct soft / hard power only. No QC / block-above / two-high / diagonal / BUD.
     const int pf = stFacing(w.getState(x, y, z));
     for (int d = 0; d < 4; ++d) {  // hard powered: a component output drives straight into a Trace face
       if (d == pf) continue;     // the front (resin pushing face) reads nothing
       const int nx = x + kDirX[d], nz = z + kDirZ[d];
       if (comps_.contains(packPos(nx, y, nz)) && emitToward(w, nx, y, nz, dirBack(d)) > 0) in.pushHard = true;
     }
-    for (int dy : {1, -1}) {  // top / bottom faces read the soft / hard power of the block there
-      const int hp = hardPower(w, x, y + dy, z);
-      in.pushVert = std::max(in.pushVert, hp > 0 ? hp : softPower(x, y + dy, z));
-    }
-    for (const auto& d : k6) {  // quasi: an adjacent Pushor hard powered last tick soft-powers this one
-      const int nx = x + d[0], ny = y + d[1], nz = z + d[2];
-      if (roleOf(blockRegistry().def(w.get(nx, ny, nz))) == SimRole::Pushor && (stAux(w.getState(nx, ny, nz)) & 1u)) in.pushQuasi = true;
+    // Bottom face only: soft / hard power of the block directly below. The block above is not a power source.
+    {
+      const int hp = hardPower(w, x, y - 1, z);
+      in.pushVert = hp > 0 ? hp : softPower(x, y - 1, z);
     }
   }
   if (w.get(x, y, z) == kRedirectorSelect) {  // 2026-12-02: Routor bottom-Via override (upright only)
