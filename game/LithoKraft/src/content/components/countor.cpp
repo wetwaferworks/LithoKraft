@@ -3,6 +3,7 @@
 #include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
 int countorCeiling(int right) { return int(kCountorCeiling[size_t(satSignal(right))]); }  // 0 -> kMaxSignal, else itself
 
@@ -34,7 +35,7 @@ ComponentStep cCountor::tick(const ComponentInputs& in, CellState st, ComponentM
   m.prevSide = uint8_t(next);
   m.prevIn = uint8_t(next);
   m.prevClk = uint8_t(stepHigh | (resetHigh << 1));
-  return {out, 0, makeState(out, f, aux, out > 0)};
+  return lkLevelStep({out, 0, makeState(out, f, aux, out > 0)}, out);
 }
 
 std::optional<CellState> cCountor::use(CellState st, ComponentMemory&) const {

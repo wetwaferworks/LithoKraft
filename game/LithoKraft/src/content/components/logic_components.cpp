@@ -18,6 +18,7 @@
 #include "randor.h"  // 2026-10-31 (JD): Randor  // 2026-10-31: cLatchor (was cFastLatch)
 #include "lithokraft/content/repeator.h"  // Cortana 2026-10-15 2215
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 #include "lithokraft/content/pulse_rules.h"  // 2026-11-01 PlayK
 
 namespace lithokraft::components {
@@ -44,7 +45,7 @@ class cRepeator final : public cCompBehavior {
       const int col = repeator::colourOf(st);
       line = (line << 1) | (out > 0 ? 1u : 0u);
       storeLine(m, line);
-      return {out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)};
+      return lkLevelStep({out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)}, out);
     }
     // PlayN (JD 11-05 Randor chain): a NEW non-zero input value is a fresh edge: one 0 bit in the line, so the
     // output dips for one tick and rises again (downstream clocks see a rising edge). LL_REP_FRESH=0 kill.
@@ -57,7 +58,7 @@ class cRepeator final : public cCompBehavior {
     const int out = ((line >> (delay - 1)) & 1) ? kMaxSignal : 0;
     const int bch = in.ch[size_t(dirBack(f))] ? in.ch[size_t(dirBack(f))] : in.chainCh;  // 1 red, 2 blue, 0 none (keeps the last colour)
     const int col = bch ? bch : repeator::colourOf(st);  // 3 = purple (Switch-fed, passed down the chain)
-    return {out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)};
+    return lkLevelStep({out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)}, out);
   }
   std::optional<CellState> use(CellState st, ComponentMemory& m) const override {  // cycle 2 -> 4 -> ... -> 64 -> 2
     // 2026-10-31 JD double-pulse fix: the line still holds bits that already passed the OLD
@@ -119,7 +120,7 @@ class cThresholdor final : public cCompBehavior {
       const int v = std::min(back, kMaxSignal);
       const int side = std::min(std::max(in.left(f), in.right(f)), kMaxSignal);
       const int out = std::max(0, v - side);
-      return {out, 0, makeState(out, f, kSubtract | keep, out > 0)};
+      return lkLevelStep({out, 0, makeState(out, f, kSubtract | keep, out > 0)}, out);
     }
     // SW-H2: pass-through outputs copy the input value — clamp it here (and at
     // the sim's sampling point) so a disk-loaded 65..127 wire value can never
@@ -130,7 +131,7 @@ class cThresholdor final : public cCompBehavior {
     // 2026-10-25 (JD, CloudAtlas readout top): in compare mode the state value carries the BACK
     // input (what the 2-digit readout shows: e.g. the container level in read mode); the output
     // is mem.out (emitToward) and "on" = out > 0, so the signal behaviour is unchanged.
-    return {out, 0, makeState(v, f, keep, out > 0)};
+    return lkLevelStep({out, 0, makeState(v, f, keep, out > 0)}, v);
   }
   std::optional<CellState> use(CellState st, ComponentMemory&) const override {
     return CellState(makeState(stValue(st), stFacing(st), uint8_t(stAux(st) ^ kSubtract), stOn(st)));
@@ -167,7 +168,7 @@ class cTimerBuffer final : public cCompBehavior {
   static constexpr int kSteps[4] = {1, 2, 4, 8};
   static bool once(CellState s) { return (stAux(s) & 1) != 0; }
   static int stepIndex(CellState s) { return (stAux(s) >> 1) & 3; }
-  static int reload(const ComponentMemory& m) { return m.timer == 0 ? kDefaultReload : std::min<int>(m.timer, kMaxSignal); }
+  static int reload(const ComponentMemory& m) { return m.timer == 0 ? kDefaultReload : std::min<int>(m.timer, kStateValueMax); }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
     const int f = stFacing(st), aux = stAux(st), step = kSteps[stepIndex(st)], r = reload(m);
     const bool powered = in.back(f) > 0 || in.top > 0;
@@ -191,7 +192,7 @@ class cTimerBuffer final : public cCompBehavior {
     return makeState(stValue(st), stFacing(st), aux | (idx << 1), stOn(st));
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory& m) const override {
-    const int r = reload(m) % kMaxSignal + 1;
+    const int r = reload(m) % kStateValueMax + 1;
     m.timer = uint8_t(r); m.history = 0;
     return makeState(r, stFacing(st), stAux(st), true);
   }
@@ -237,7 +238,7 @@ class cRedirector final : public cCompBehavior {
       const int b = in.right(f);
       const int ctrl = in.left(f);
       const int out = std::min(ctrl > 0 ? b : a, kMaxSignal);
-      return {out, 0, makeState(out, f, stAux(st), out > 0)};
+      return lkLevelStep({out, 0, makeState(out, f, stAux(st), out > 0)}, out);
     }
     const int bf = blueFront(st);
     int red = 0, blue = 0;
@@ -252,7 +253,7 @@ class cRedirector final : public cCompBehavior {
     if (st & kBlueOff) blue = 0;
     red = std::min(red, kMaxSignal); blue = std::min(blue, kMaxSignal);  // SW-H2 clamp (pass-through lanes)
     const int v = std::max(red, blue);
-    return {red, blue, CellState(makeState(v, f, stAux(st), v > 0) | keep(st))};
+    return lkLevelStep({red, blue, CellState(makeState(v, f, stAux(st), v > 0) | keep(st))}, v);
   }
   int emitToward(int dir, CellState st, const ComponentMemory& m) const override {
     if (!split(st)) return dir == stFacing(st) ? m.out : 0;
@@ -322,7 +323,7 @@ class cPulsor final : public cCompBehavior {
     const bool held = !fire && !lastRelay && m.history > 0 && m.timer > kPulsorAnimTicks - lithokraft::cPulseRules::holdTicks();
     const int out = fire ? (relay ? pending : data) : (held ? int(m.history) : 0);
     m.history = uint8_t(out);
-    ComponentStep step{out, 0, makeState(out, f, std::min<int>(m.timer, 7), m.timer > 0), out > 0};
+    ComponentStep step = lkLevelStep({out, 0, makeState(out, f, std::min<int>(m.timer, 7), m.timer > 0), out > 0}, out);
     if (fire) step.sound = SoundCue::PulsorFire;
     return step;
   }
@@ -338,12 +339,16 @@ class cMemor final : public cCompBehavior {
   bool quiescent(CellState, const ComponentMemory&) const override { return true; }  // pure in inputs + edges
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
     const int f = stFacing(st), v = std::min(in.back(f), kMaxSignal), side = std::max(in.left(f), in.right(f));  // SW-H2: v is stored and re-emitted
-    int stored = stValue(st);
+    // 8-bit Trace (on): the stored level lives in m.history (a full byte, saved in SGNL and copied with the
+    // settle snapshots); the state keeps only its palette shade. history 0 with a non-zero value is a pre-v4
+    // cell: its old 0..64 value is read x4 like every other v3 strength. Off: the value bits, as before.
+    int stored = kSignalU8 ? (m.history ? int(m.history) : int(lkStrengthV3ToV4(uint8_t(stValue(st))))) : stValue(st);
     if (side > 0 && m.prevSide == 0) stored = 0;
     if (v > 0 && v != m.prevIn) stored = v;  // a pulse or a rising change stores the new value
     m.prevIn = uint8_t(v);
     m.prevSide = uint8_t(side);
-    return {stored, 0, makeState(stored, f, 0, stored > 0)};
+    if constexpr (kSignalU8) m.history = uint8_t(stored);
+    return lkLevelStep({stored, 0, makeState(stored, f, 0, stored > 0)}, stored);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const int v = stValue(s);
@@ -405,7 +410,7 @@ class cCatchor final : public cCompBehavior {
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory& /*m*/) const override {
     // 2026-10-24 (JD 6:40 PM): sneak / Alt + RMB steps the match number (1..64, wraps), wired or not.
-    return makeState(stValue(st) % kMaxSignal + 1, stFacing(st), stAux(st), false);
+    return makeState(stValue(st) % kStateValueMax + 1, stFacing(st), stAux(st), false);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     if (!wired(s)) return std::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, stValue(s));
@@ -603,7 +608,7 @@ class cFusor final : public cCompBehavior {
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory&) const override {
     // Set threshold (1-64, wraps)
-    return makeState(stValue(st) % kMaxSignal + 1, stFacing(st), stAux(st), false);  // 2026-12-02: was % 64
+    return makeState(stValue(st) % kStateValueMax + 1, stFacing(st), stAux(st), false);  // 2026-12-02: was % 64
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const bool tripped = (stAux(s) & 1) != 0;

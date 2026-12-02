@@ -213,6 +213,16 @@ Bytes cPayloadReg::encode(const ChunkColumn& c) const {
   return w.out;
 }
 
+// Log text for a payload tag: its four characters when printable, then the number, e.g. 'SGNL' (1279346515).
+static std::string tagText(uint32_t tag) {
+  std::string s = "'";
+  for (int i = 0; i < 4; ++i) {
+    const char ch = char((tag >> (8 * i)) & 0xFF);
+    s += (ch >= 32 && ch < 127) ? ch : '?';
+  }
+  return s + "' (" + std::to_string(tag) + ")";
+}
+
 std::unique_ptr<ChunkColumn> cPayloadReg::decode(const Bytes& rec, std::string* err) const {
   auto fail = [&](std::string m) { if (err) *err = std::move(m); return nullptr; };
   ByteReader r(rec.data(), rec.size());
@@ -228,7 +238,9 @@ std::unique_ptr<ChunkColumn> cPayloadReg::decode(const Bytes& rec, std::string* 
     if (!r.ok()) break;
     const PayloadType* t = find(tag);
     if (!t) continue;  // a payload nobody registers any more: dropped
-    if (ver > t->version) return fail("payload newer than this build (tag " + std::to_string(tag) + ")");
+    if (!t->refuse.empty()) return fail(t->refuse + " (tag " + tagText(tag) + " v" + std::to_string(ver) + ")");
+    if (ver > t->version)
+      return fail("payload newer than this build (tag " + tagText(tag) + " v" + std::to_string(ver) + ", this build reads up to v" + std::to_string(t->version) + ")");
     while (ver < t->version) {
       auto m = t->migrate.find(ver);
       if (m == t->migrate.end()) return fail("no migration from payload version " + std::to_string(ver));

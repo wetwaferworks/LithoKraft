@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 #include "pin_bands.h"  // 2026-12-02: Bitor control bands + NOR mask from kMaxSignal
 namespace lithokraft::components {
 namespace {
@@ -51,7 +52,7 @@ ComponentStep cBitor::tick(const ComponentInputs& in, CellState st, ComponentMem
     out = bitorApply(op, m.prevIn, m.prevSide);
   }
   out = clampStrength(out);
-  return {out, 0, makeState(out, f, (control > 0 ? kAuxControlLit : 0) | (op << 1), out > 0)};
+  return lkLevelStep({out, 0, makeState(out, f, (control > 0 ? kAuxControlLit : 0) | (op << 1), out > 0)}, out);
 }
 
 std::string cBitor::describe(const BlockDef& d, CellState s) const {

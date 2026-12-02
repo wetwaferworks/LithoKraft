@@ -22,6 +22,7 @@
 #include "signal_u8_selftest.h"  // 2026-12-02: 8-bit Trace (LK_SIGNAL_U8) harness, Mr Data
 #include "signal_sat_u8_selftest.h"  // 2026-12-02: saturating uint8 helpers, exhaustive tests (Master Chief)
 #include "signal_plane_selftest.h"  // 2026-12-02: uint8 signal plane, x4 conversion, role migration, Pulsor relay flag
+#include "litho_parity_selftest.h"  // 2026-12-02: compiled (LithoIR) path vs interpreter, same world
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
 #include <format>
@@ -1630,7 +1631,7 @@ int runSignalSelfTest() {
         const int m0 = stValue(ww.getState(px0 + 3, yb + 1, zw + 1));
         ws.use(ww, px0 + 3, yb + 1, zw + 1, [](int, int, int) {}, true);
         const CellState s1 = ww.getState(px0 + 3, yb + 1, zw + 1);
-        check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kMaxSignal + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
+        check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kStateValueMax + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
       }
     }
   }
@@ -4754,6 +4755,7 @@ int runSignalSelfTest() {
   fails += runSignalU8SelfTest();  // 2026-12-02: 8-bit Trace harness (signal_u8_selftest.h)
   fails += runSatU8SelfTest();  // 2026-12-02: signal_sat_u8.h exhaustive saturation tests (signal_sat_u8_selftest.h)
   fails += runSignalPlaneSelfTest();  // 2026-12-02: plane / conversion / role migration / Pulsor flag (signal_plane_selftest.h)
+  fails += runLithoParitySelfTest();  // 2026-12-02: LithoIR vs interpreter parity (skips while the flag-on chip path is off)
   return fails;
 }
 

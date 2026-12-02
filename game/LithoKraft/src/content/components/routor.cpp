@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
 int routorViaMode(const ComponentInputs& in, int staticMode) {
   // Upright Via directly beneath: 0 / none = static aux; otherwise the const band table kRoutorViaBand
@@ -45,7 +46,7 @@ ComponentStep cRoutor::tick(const ComponentInputs& in, CellState st, ComponentMe
   m.prevIn = uint8_t(a); m.prevSide = uint8_t(b); m.prevClk = uint8_t(bdir);
   m.historyHi = uint16_t(pubMd | (uint16_t(md) << 2) | kHistPrimed);
   const int v = std::max(outA, outB);
-  return {outA, outB, makeState(v, f, staticMd, v > 0)};
+  return lkLevelStep({outA, outB, makeState(v, f, staticMd, v > 0)}, v);
 }
 int cRoutor::emitToward(int dir, CellState st, const ComponentMemory& m) const {
   const int f = stFacing(st);

@@ -1099,7 +1099,7 @@ void cSimThread::run(bool cooperativePass) {
     s.hit = hit_; s.hitDist = hitDist_; s.inReach = hit_ && hitDist_ <= kReach + 0.5f;
     if (hit_) {
       s.hx = hit_xyz_[0]; s.hy = hit_xyz_[1]; s.hz = hit_xyz_[2];
-      s.hitBlock = chunks_.get(s.hx, s.hy, s.hz); s.hitState = chunks_.getState(s.hx, s.hy, s.hz);
+      s.hitBlock = chunks_.get(s.hx, s.hy, s.hz); s.hitState = chunks_.getState(s.hx, s.hy, s.hz); s.hitSignal = chunks_.getSignal(s.hx, s.hy, s.hz);
       // N7: refresh on a completed tick/edit as well as a target change. Circuit
       // state can change under a stationary cursor; a coordinate-only cache froze
       // the inspector. Still avoid formatting in idle loops with no world work.

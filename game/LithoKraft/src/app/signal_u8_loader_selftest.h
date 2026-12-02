@@ -96,6 +96,9 @@ inline int runSignalU8LoaderSelfTest() {
     auto f = makeCol();
     check(t.load(storage::Bytes{}, *f), "SGPT: an empty payload loads as an empty plane");
     check(storage::kBlocksTag < kSignalPlaneTag, "SGPT: tag sorts after BLKS (payloads load in fourcc order and the plane needs the sub-chunks)");
+    check(t.refuse.empty() == kSignalU8,
+          kSignalU8 ? "SGPT (flag on): the plane payload is readable"
+                    : "SGPT (flag off): a column carrying plane bytes is refused as a whole (stays unloaded, never half-applied, never generated over)");
   }
   return fails;
 }

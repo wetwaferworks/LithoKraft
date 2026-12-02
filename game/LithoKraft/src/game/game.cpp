@@ -6073,6 +6073,8 @@ std::string Game::targetText() const {
   std::string text = cBehaviorCatalog::get().describe(st.hitBlock, st.hitState);
   if (const size_t nl = text.find('\n'); nl != std::string::npos) text.resize(nl);
   if (text.find_first_not_of(" \t") == std::string::npos) text = std::string(blockRegistry().def(st.hitBlock).name);
+  // 8-bit Trace (LK_SIGNAL_U8 on): the cell's full plane level; the behaviour text above shows the 0..64 shade.
+  if constexpr (lithokraft::kSignalU8) if (st.hitSignal) text += " | level " + std::to_string(int(st.hitSignal)) + "/255";
   text += "  " + std::string(blockRegistry().idOf(st.hitBlock));  // 2026-10-24 (JD): namespaced id on the look line
   text += "  @" + std::to_string(st.hx) + "," + std::to_string(st.hy) + "," + std::to_string(st.hz);
   static const bool verbose = [] { const char* e = std::getenv("LL_LOOK_VERBOSE"); return e && *e == '1'; }();

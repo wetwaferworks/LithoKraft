@@ -3,6 +3,7 @@
 #include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
 ComponentStep cEdgeor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
   const int f = stFacing(st);
@@ -19,7 +20,7 @@ ComponentStep cEdgeor::tick(const ComponentInputs& in, CellState st, ComponentMe
   m.prevSide = uint8_t(edge * kMaxSignal);
   m.prevIn = uint8_t(data);
   const int out = pending * kMaxSignal;
-  return {out, 0, makeState(out, f, md, out > 0), out > 0};
+  return lkLevelStep({out, 0, makeState(out, f, md, out > 0), out > 0}, out);
 }
 std::optional<CellState> cEdgeor::use(CellState st, ComponentMemory&) const {
   return CellState(makeState(stValue(st), stFacing(st), (mode(st) + 1) % 3, stOn(st)));

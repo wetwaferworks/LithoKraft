@@ -2,6 +2,7 @@
 #include <format>
 #include "components.h"
 #include "lithokraft/content/music.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 
 namespace lithokraft::components {
 namespace {
@@ -13,8 +14,8 @@ class cToneBlock final : public cCompBehavior {
  public:
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory&) const override {
     const int f = stFacing(st), v = in.back(f);
-    ComponentStep step{0, 0, makeState(v, f, 0, v > 0)};
-    if (v != stValue(st)) step.sound = SoundCue::Tone;
+    ComponentStep step = lkLevelStep({0, 0, makeState(v, f, 0, v > 0)}, v);  // 8-bit Trace: pitch = palette shade 0..64
+    if (stValue(step.state) != stValue(st)) step.sound = SoundCue::Tone;
     return step;
   }
   int emitToward(int, CellState, const ComponentMemory&) const override { return 0; }

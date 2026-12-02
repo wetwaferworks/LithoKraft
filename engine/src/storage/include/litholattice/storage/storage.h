@@ -75,6 +75,10 @@ struct PayloadType {
   /// 2026-10-25 (Posts): an optional payload. When save() returns no bytes the payload is left
   /// out of the record entirely, so columns that never use it encode byte-identical to before.
   bool omitEmpty = false;
+  /// 8-bit Trace (2026-12-02): non-empty = this build cannot read the payload. A record that carries it
+  /// fails as a whole with this text, exactly like a payload newer than the build: the column is not
+  /// loaded at all (never half-applied) and the caller keeps it unreadable rather than generating over it.
+  std::string refuse;
 };
 constexpr uint32_t fourcc(const char (&s)[5]) { return uint32_t(s[0]) | uint32_t(s[1]) << 8 | uint32_t(s[2]) << 16 | uint32_t(s[3]) << 24; }
 

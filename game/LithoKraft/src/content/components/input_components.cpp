@@ -3,6 +3,7 @@
 #include <tuple>
 #include "components.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 
 namespace lithokraft::components {
 namespace {
@@ -13,7 +14,7 @@ class cSwitch final : public cCompBehavior {
   int delayTicks(CellState, int64_t, uint64_t) const override { return 2; }  // 2026-11-04 (JD t4304u)
   ComponentStep tick(const ComponentInputs&, CellState st, ComponentMemory&) const override {
     const int out = stOn(st) ? kMaxSignal : 0;
-    return {out, 0, withAttach(makeState(out, stFacing(st), 0, stOn(st)), stAttach(st))};  // facing kept (2026-10-24)
+    return lkLevelStep({out, 0, withAttach(makeState(out, stFacing(st), 0, stOn(st)), stAttach(st))}, out);  // facing kept (2026-10-24)
   }
   // Free-standing (legacy) switches emit on every side; attached ones power through their support.
   int emitToward(int, CellState st, const ComponentMemory& m) const override { return stAttach(st) ? 0 : m.out; }
@@ -32,7 +33,7 @@ class cInputButton final : public cCompBehavior {
   ComponentStep tick(const ComponentInputs&, CellState st, ComponentMemory& m) const override {
     const int out = m.timer > 0 ? kMaxSignal : 0;
     if (m.timer) --m.timer;
-    return {out, 0, withAttach(makeState(out, stFacing(st), 0, m.timer > 0), stAttach(st))};
+    return lkLevelStep({out, 0, withAttach(makeState(out, stFacing(st), 0, m.timer > 0), stAttach(st))}, out);
   }
   // Like the switch: free-standing buttons emit on every side, attached ones through their support.
   int emitToward(int, CellState st, const ComponentMemory& m) const override { return stAttach(st) ? 0 : m.out; }

@@ -175,6 +175,14 @@ struct PackedMaterials {
   int width_ = 0;                  // index width in bits (0..8) when entries_ is non-empty
 };
 
+/// 8-bit Trace display mapping, the one place to swap for a 256-entry ramp later: a plane level 0..255
+/// -> the 65-entry Trace palette index 0..64. 0 stays unpowered (index 0), every level >= 1 is lit
+/// (index >= 1) and 254..255 reach index 64 (max). A bare level >> 2 would draw levels 1..3 unpowered
+/// and never reach 64, so this rounds and keeps the two ends.
+constexpr int signalPaletteIndex(int level) {
+  return level <= 0 ? 0 : level >= 255 ? 64 : ((level + 2) >> 2) < 1 ? 1 : ((level + 2) >> 2);
+}
+
 struct SubChunk {
   VoxelPalette blocks{kSubChunkVolume};
   std::array<CellState, kSubChunkVolume> state{};  // see CellState helpers in block.h
@@ -184,6 +192,13 @@ struct SubChunk {
   // Allocated on the first non-zero write. Copyable: CoW / world snapshots copy SubChunk by value.
   std::vector<uint8_t> signal;
   uint8_t signalAt(int x, int y, int z) const { return signal.empty() ? uint8_t(0) : signal[size_t(index(x, y, z))]; }
+  /// The state the mesher sees: where the plane holds a level, bits 0-6 carry its palette index
+  /// (signalPaletteIndex), so the renderer keeps today's 0..64 Trace palette. An empty plane (always,
+  /// with LK_SIGNAL_U8 off) returns the stored state unchanged.
+  CellState shownState(size_t i) const {
+    if (signal.empty() || signal[i] == 0) return state[i];
+    return CellState((state[i] & ~CellState(0x7f)) | CellState(signalPaletteIndex(signal[i])));
+  }
   /// Stable pointer to one plane byte for cached fast paths (the signal sim's per-net arrays). Allocates the
   /// plane (all zero) on first use; the vector is never resized afterwards, so the pointer lives as long as
   /// this sub-chunk, exactly like a pointer into `state`.

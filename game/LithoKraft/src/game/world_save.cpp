@@ -122,6 +122,10 @@ storage::PayloadType cWorldSave::signalPlanePayload() {
     }
     return r.ok() && r.done();
   };
+  // 8-bit Trace (stage 3): a flag-off build refuses any column that carries plane bytes, wire-only columns
+  // included, the same way it refuses SGNL v4: the whole column stays unloaded (never half-applied, never
+  // generated over) with a log line naming the format. It never writes the plane either (empty -> omitted).
+  if constexpr (!kSignalU8) t.refuse = "8-bit Trace signal plane (SGPT) saved by a flag-on LK_SIGNAL_U8 build; this flag-off build will not load the column";
   return t;
 }
 

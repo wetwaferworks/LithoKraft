@@ -1394,8 +1394,17 @@ template <class NA> static inline bool netChanged(const NA& a, size_t i) {
 // CellState, so with the flag on a 0..255 level is mapped back onto that scale (any lit level stays >= 1)
 // until the mesher reads the plane. Off: unchanged.
 static inline int lampShade(int v) {
-  if constexpr (kSignalU8) return v > 0 ? std::max(1, (v + 2) >> 2) : 0;
+  if constexpr (kSignalU8) return litholattice::signalPaletteIndex(v);  // the one shared mapping (chunk.h)
   else return v;
+}
+// 8-bit Trace (stage 3): a component's display level (ComponentStep::level, -1 = none) -> its plane byte.
+// Remeshes only on a change; the cell is a component, never a wire, so the flood never reads it.
+template <class DF> static inline void publishCompLevel(ChunkMap& w, int x, int y, int z, int level, const DF& dirty) {
+  if (level < 0) return;
+  const uint8_t v = lkClampU8I32(int32_t(level));
+  if (w.getSignal(x, y, z) == v) return;
+  w.setSignal(x, y, z, v);
+  dirty(x, y, z);
 }
 // One block of Trace loss (vias are lossless; callers keep that test). Off: the old s - 1.
 static inline int wireDecay(int s) {
@@ -1916,7 +1925,7 @@ ComponentStep hotTickRepeator(const ComponentInputs& in, CellState st, Component
   const int out = ((line >> (delay - 1)) & 1) ? kMaxSignal : 0;
   const int bch = in.ch[size_t(dirBack(f))] ? in.ch[size_t(dirBack(f))] : in.chainCh;
   const int col = bch ? bch : repeator::colourOf(st);
-  return {out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)};
+  return lkLevelStep({out, 0, repeator::withColour(repeator::encode(out, f, idx, out > 0), col)}, out);
 }
 ComponentStep hotTickThresholdor(const ComponentInputs& in, CellState st) {
   constexpr int kSubtract = 1, kRead = 2;
@@ -1927,12 +1936,12 @@ ComponentStep hotTickThresholdor(const ComponentInputs& in, CellState st) {
     const int v = std::min(back, kMaxSignal);
     const int side = std::min(std::max(in.left(f), in.right(f)), kMaxSignal);
     const int out = std::max(0, v - side);
-    return {out, 0, makeState(out, f, kSubtract | keep, out > 0)};
+    return lkLevelStep({out, 0, makeState(out, f, kSubtract | keep, out > 0)}, out);
   }
   const int v = std::min(back, kMaxSignal), lo = in.left(f), hi = in.right(f);
   const bool pass = (lo > 0 && hi > 0) ? (v >= std::min(lo, hi) && v <= std::max(lo, hi)) : v >= std::max(lo, hi);
   const int out = (pass && v > 0) ? v : 0;
-  return {out, 0, makeState(v, f, keep, out > 0)};
+  return lkLevelStep({out, 0, makeState(v, f, keep, out > 0)}, v);
 }
 }  // namespace
 
@@ -2176,6 +2185,7 @@ void cSignalSim::tickComponents(ChunkMap& w, const DirtyFn& dirty) {
     int x, y, z; unpackPos(k, x, y, z);
     // PlayL2 #8: branchless-ish state publish (only write when bits differ).
     if (w.getState(x, y, z) != step.state) { w.setState(x, y, z, step.state); dirty(x, y, z); }
+    if constexpr (kSignalU8) publishCompLevel(w, x, y, z, step.level, dirty);  // 8-bit Trace: display level -> plane
     compRecs_.push_back(CompRec{k, cp, step, o0, o20, p0, blockRegistry().def(w.get(x, y, z)).role == SimRole::cSignalTransmittor});  // PlayM: sounds / radio / wake / Option A deferred to hsFinalizeComponents
   }
   // perf 2026-11-18: compNext is in ascending key order (sorted iterKeys, contiguous shards merged in
@@ -2391,6 +2401,7 @@ void cSignalSim::hsSettle(ChunkMap& w, const DirtyFn& dirty) {
       if (outChanged) newSrc.push_back(r.k);
       int x, y, z; unpackPos(r.k, x, y, z);
       if (w.getState(x, y, z) != r.step.state) { w.setState(x, y, z, r.step.state); dirty(x, y, z); }
+      if constexpr (kSignalU8) publishCompLevel(w, x, y, z, r.step.level, dirty);  // 8-bit Trace: display level -> plane
       CompRec* rec = nullptr;  // perf 2026-11-18: sorted main records first, then settle-appended ones
       if (const auto me = compRecs_.begin() + std::ptrdiff_t(compRecsMain_),
                      lb = std::lower_bound(compRecs_.begin(), me, r.k, [](const CompRec& a, int64_t key) { return a.k < key; });
@@ -3095,6 +3106,15 @@ void cSignalSim::lithoCommit() {  // PlayM4: live resumes from the chip's state 
 }
 
 bool cSignalSim::lithoCompile(const ChunkMap& w, int x0, int y0, int z0, int x1, int y1, int z1, LithoStats* st) {
+  if constexpr (kSignalU8) {
+    // 8-bit Trace: the compiled (LithoIR) path still carries 7-bit CellState values and has not been routed
+    // through the plane. Until it is, a flag-on build compiles nothing and the interpreter keeps running
+    // (the caller treats this like an empty box). Parity test: litho_parity_selftest.h.
+    (void)w; (void)x0; (void)y0; (void)z0; (void)x1; (void)y1; (void)z1;
+    if (st) *st = LithoStats{};
+    litho_.reset();
+    return false;
+  }
   const auto t0 = std::chrono::steady_clock::now();
   auto ir = std::make_shared<LithoIR>();
   const auto& reg = blockRegistry();

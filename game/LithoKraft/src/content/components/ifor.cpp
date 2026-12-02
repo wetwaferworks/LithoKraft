@@ -3,6 +3,7 @@
 #include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
 
 int iforOpFor(int right, int sop) {
@@ -31,7 +32,7 @@ ComponentStep cIfOr::tick(const ComponentInputs& in, CellState st, ComponentMemo
   const int raw = iforApply(op, back, left);
   const int out = m.prevIn;
   m.prevIn = uint8_t(raw);
-  return {out, 0, makeState(out, f, sop, out > 0)};
+  return lkLevelStep({out, 0, makeState(out, f, sop, out > 0)}, out);
 }
 
 std::optional<CellState> cIfOr::use(CellState st, ComponentMemory&) const {

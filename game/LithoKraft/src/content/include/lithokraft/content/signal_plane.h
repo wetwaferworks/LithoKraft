@@ -3,9 +3,8 @@
 // The plane itself is engine storage (SubChunk::signal, ChunkMap::getSignal / setSignal). This header is the
 // game-side doorway: with LK_SIGNAL_U8 off every accessor reads and writes CellState bits 0-6 exactly as
 // before (value-identical); with it on they read and write the plane.
-// NOTE (stage 1): the sim does not call lkWireStrength / lkSetWireStrength yet. Routing the wire flood,
-// the net fast paths, the mesher and the readouts through them is the next step and is tracked in the
-// 8-bit Trace status file.
+// Stage 2 routes the wire sim through these accessors; stage 3 adds the component level helpers below
+// (display levels published to the plane; counts and set-points kept in CellState within 7 bits).
 #pragma once
 #include <cstdint>
 #include "lithokraft/content/blocks.h"
@@ -43,5 +42,40 @@ inline void lkSetWireStrength(ChunkMap& w, int x, int y, int z, int s) {
 /// ids are left alone. `b` is the component's behaviour; unknown classes are left unchanged.
 /// out / out2 are scaled by the byte migration (cWorldSave::migrateSignalV3ToV4) for every component.
 void lkMigrateMemoryV3ToV4(const cCompBehavior* b, ComponentMemory& m);
+
+/// Largest count, cycle position or setting a component keeps in CellState bits 0-6 (TimerBuffer count and
+/// reload, Catchor match, Fusor threshold). On: 127, the 7-bit field, in the value's own units (never
+/// scaled). Off: kMaxSignal, exactly as before.
+inline constexpr int kStateValueMax = kSignalU8 ? 127 : kMaxSignal;
+
+/// Dialor and Latchor set-points stay 0..64 positions in CellState in both builds. On, position p drives
+/// the level lkSetPointLevel(p) = p x 4 saturating (64 -> 255), the scale SGNL v4 gives old saves.
+inline constexpr int kSetPointMax = kSignalU8 ? 64 : kMaxSignal;
+inline int lkSetPointLevel(int p) {
+  if constexpr (kSignalU8) return int(lkStrengthV3ToV4(lkClampU8I32(int32_t(p))));
+  else return p;
+}
+
+/// On: the step also publishes `level` (0..255) to the component's plane byte, which the readouts and the
+/// mesher show. The cell state is left as built (it holds a setting). Off: the step unchanged.
+inline ComponentStep lkPublishLevel(ComponentStep s, int level) {
+  if constexpr (kSignalU8) s.level = int(lkClampU8I32(int32_t(level)));
+  else (void)level;
+  return s;
+}
+
+/// A step whose cell value IS its display level (out N readouts). On: bits 0-6 carry the level's palette
+/// index (litholattice::signalPaletteIndex, 0..64, so nothing wraps at 127 and the look keeps today's
+/// scale) and the full byte goes to the plane. Off: the step unchanged.
+inline ComponentStep lkLevelStep(ComponentStep s, int level) {
+  if constexpr (kSignalU8) {
+    const int l = int(lkClampU8I32(int32_t(level)));
+    s.state = litholattice::CellState((s.state & ~litholattice::CellState(0x7f)) | litholattice::CellState(litholattice::signalPaletteIndex(l)));
+    s.level = l;
+  } else {
+    (void)level;
+  }
+  return s;
+}
 
 }  // namespace lithokraft

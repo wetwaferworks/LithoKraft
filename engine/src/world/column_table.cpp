@@ -311,7 +311,7 @@ void gatherPinned(MeshInput& out) {
               else if (w64) b = s->full[size_t(si)];
               else b = s->lut[s->data.blocks.rawIndex(size_t(si))];
               out.id[i] = b;
-              out.st[i] = s ? s->data.state[size_t(si)] : 0;  // M9: apron state from the snapshots too
+              out.st[i] = s ? s->data.shownState(size_t(si)) : 0;  // M9: apron state from the snapshots too (8-bit Trace: plane shown as palette shade)
               out.mat[i] = s ? s->data.materialFlat(size_t(si)) : 0;
             }
       }

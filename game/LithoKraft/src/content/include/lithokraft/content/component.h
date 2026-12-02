@@ -86,6 +86,9 @@ struct ComponentStep {
   CellState state = 0; ///< new cell state (drives the look and the HUD readout)
   bool pulse = false;  ///< `out` travels the wire run without decay for one tick
   std::optional<SoundCue> sound{};///< emitted with the new state's value (pitch / strength)
+  /// 8-bit Trace (LK_SIGNAL_U8 on only): display level 0..255 the sim writes to this cell's plane byte;
+  /// -1 = leave the plane alone. Never set with the flag off (signal_plane.h lkLevelStep / lkPublishLevel).
+  int level = -1;
 };
 
 /// Readout of a block type. Implementations must be stateless (one instance serves every cell).

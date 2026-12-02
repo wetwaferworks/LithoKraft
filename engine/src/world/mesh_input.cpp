@@ -57,7 +57,7 @@ void snapshotForMeshingInto(const ChunkMap& w, const cBlockReg& reg, int cx, int
                 b = lut[s->blocks.rawIndex(si)];
               }
               in->id[i] = b;
-              in->st[i] = s ? s->state[si] : 0;
+              in->st[i] = s ? s->shownState(size_t(si)) : 0;  // 8-bit Trace: plane levels as palette shades
               in->mat[i] = s ? s->materialFlat(si) : 0;
             }
       }
