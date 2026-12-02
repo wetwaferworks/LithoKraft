@@ -660,7 +660,7 @@ void cSignalSim::hsRefreshSoft(const ChunkMap& w) {
       // 2026-11-01 (JD): an auto (never Alt-scrolled) Trace does NOT soft-power blocks; only a side the player
       // turned on does, matching the mesher (arms to blocks draw only for custom states). LL_TRACE_AUTO_SOFT=1: old.
       if (!kAutoSoft && cTraceConn::isAuto(w.getState(wx, wy, wz))) continue;
-      s = std::max(s, int(stValue(w.getState(wx, wy, wz))));
+      s = std::max(s, lkWireStrength(w, wx, wy, wz));
     }
     return std::min(s, int(kMaxSignal));
   };
@@ -671,7 +671,7 @@ void cSignalSim::hsRefreshSoft(const ChunkMap& w) {
     for (const auto& [k, v] : softPowered_) cand.push_back(k);
     for (int64_t k : wires_) {
       int x, y, z; unpackPos(k, x, y, z);
-      if (!isFlatWire(w.get(x, y, z)) || stValue(w.getState(x, y, z)) <= 0) continue;
+      if (!isFlatWire(w.get(x, y, z)) || lkWireStrength(w, x, y, z) <= 0) continue;
       for (auto& d : k6) cand.push_back(packPos(x + d[0], y + d[1], z + d[2]));
     }
   } else {
@@ -732,9 +732,9 @@ bool cSignalSim::blockPowered(const ChunkMap& w, int x, int y, int z) const {
   const auto& reg = blockRegistry();
   if (!reg.has(w.get(x, y, z), kPowerable)) return false;
   if (strongPowered(w, x, y, z)) return true;
-  if (isFlatWire(w.get(x, y + 1, z)) && stValue(w.getState(x, y + 1, z)) > 0) return true;  // wire on top
+  if (isFlatWire(w.get(x, y + 1, z)) && lkWireStrength(w, x, y + 1, z) > 0) return true;  // wire on top
   for (auto& d : kH)
-    if (isFlatWire(w.get(x + d[0], y, z + d[1])) && stValue(w.getState(x + d[0], y, z + d[1])) > 0) return true;
+    if (isFlatWire(w.get(x + d[0], y, z + d[1])) && lkWireStrength(w, x + d[0], y, z + d[1]) > 0) return true;
   return false;
 }
 
@@ -751,7 +751,7 @@ int cSignalSim::inputFrom(const ChunkMap& w, int x, int y, int z, int d) const {
   // representable); clamp at this sampling point so no component input Ã¢â‚¬â€ and
   // therefore no pass-through output Ã¢â‚¬â€ can ever exceed kMaxSignal.
   if (nd.role == SimRole::Wire)
-    return isVia(w.get(nx, y, nz)) || !cTraceConn::sideOn(s, -kDirX[d], 0, -kDirZ[d]) ? 0 : std::min(stValue(s), kMaxSignal);
+    return isVia(w.get(nx, y, nz)) || !cTraceConn::sideOn(s, -kDirX[d], 0, -kDirZ[d]) ? 0 : std::min(lkWireStrength(w, nx, y, nz), int(kMaxSignal));
   if (nd.role == SimRole::Torch) return stValue(s) ? kMaxSignal : 0;
   if (kDirectComp && (nd.role == SimRole::Switch || nd.role == SimRole::cButton)) {  // attached or not, face-to-face
     return stOn(s) ? kMaxSignal : 0;  // read the cell state: attached switches may not sit in comps_
@@ -1347,6 +1347,62 @@ static CellState* statePtr(ChunkMap& w, int x, int y, int z) {
   return s ? &s->state[size_t(SubChunk::index(x & 15, y & 15, z & 15))] : nullptr;
 }
 
+// 8-bit Trace (LK_SIGNAL_U8, 2026-12-02 stage 2): the live wire strength lives in the uint8 signal plane,
+// the connection bits stay in CellState. These helpers are the only per-net value accessors; with the flag
+// off each one is exactly the expression it replaced (stValue / withValue on the cached CellState*).
+#if LK_SIGNAL_U8
+static uint8_t* signalPtr(ChunkMap& w, int x, int y, int z) {
+  if (y < 0 || y >= kWorldHeight) return nullptr;
+  ChunkColumn* c = w.column(x >> 4, z >> 4);
+  if (!c) return nullptr;
+  SubChunk* s = c->subs[size_t(y >> 4)].get();
+  return s ? s->signalSlot(x & 15, y & 15, z & 15) : nullptr;
+}
+#endif
+// Component fast inputs: side neighbour d (kind 1 wire) and the Trace on top. Off: stValue as before.
+template <class CP> static inline int compNbVal(const CP& c, int d) {
+  if constexpr (kSignalU8) return c.nbSig[d] ? int(*c.nbSig[d]) : 0;
+  else return int(stValue(*c.nb[d]));
+}
+template <class CP> static inline int compTopVal(const CP& c) {
+  if constexpr (kSignalU8) return c.topSig ? int(*c.topSig) : 0;
+  else return int(stValue(*c.top));
+}
+template <class NA> static inline int netVal(const NA& a, size_t i) {
+  if constexpr (kSignalU8) return int(*a.sg[i]);
+  else return int(stValue(*a.st[i]));
+}
+template <class NA> static inline void netSet(NA& a, size_t i, int s) {
+  if constexpr (kSignalU8) *a.sg[i] = lkClampU8I32(s);
+  else *a.st[i] = cTraceConn::withValue(*a.st[i], s);
+}
+// Snapshot + zero before a flood. On: the plane byte is zeroed as well; the CellState value bits are
+// still cleared so no stale pre-v4 value survives beside the plane.
+template <class NA> static inline void netSnapZero(NA& a, size_t i) {
+  a.old[i] = *a.st[i]; *a.st[i] = cTraceConn::withValue(*a.st[i], 0);
+  if constexpr (kSignalU8) { a.oldSg[i] = *a.sg[i]; *a.sg[i] = 0; }
+}
+template <class NA> static inline void netRestore(NA& a, size_t i) {
+  *a.st[i] = a.old[i];
+  if constexpr (kSignalU8) *a.sg[i] = a.oldSg[i];
+}
+template <class NA> static inline bool netChanged(const NA& a, size_t i) {
+  if constexpr (kSignalU8) return *a.st[i] != a.old[i] || *a.sg[i] != a.oldSg[i];
+  else return *a.st[i] != a.old[i];
+}
+// Colour-lamp shade byte. Lamps feed nothing back; the renderer still reads a 0..64 shade from the lamp's
+// CellState, so with the flag on a 0..255 level is mapped back onto that scale (any lit level stays >= 1)
+// until the mesher reads the plane. Off: unchanged.
+static inline int lampShade(int v) {
+  if constexpr (kSignalU8) return v > 0 ? std::max(1, (v + 2) >> 2) : 0;
+  else return v;
+}
+// One block of Trace loss (vias are lossless; callers keep that test). Off: the old s - 1.
+static inline int wireDecay(int s) {
+  if constexpr (kSignalU8) return int(lkDecayU8(lkClampU8I32(s), uint8_t(kSignalDecayPerBlock)));
+  else return s - 1;
+}
+
 void cSignalSim::buildNets(ChunkMap& w) {
   ++netGen_;  // AC item 4: cached seed sets refer to these nets
   EpTimer ept(g_ep.build);
@@ -1404,14 +1460,24 @@ void cSignalSim::buildNets(ChunkMap& w) {
       const BlockId nb = w.get(nx, y, nz);
       const BlockDef nd = reg.def(nb);
       c.nb[d] = statePtr(w, nx, y, nz); c.ch[d] = 0;
+#if LK_SIGNAL_U8
+      c.nbSig[d] = nd.role == SimRole::Wire ? signalPtr(w, nx, y, nz) : nullptr;
+#endif
       if (nd.role == SimRole::Wire) { c.kind[d] = isVia(nb) ? 3 : 1; c.ch[d] = uint8_t(cBehaviorCatalog::get().colour(nd)); }
       else if (nd.role == SimRole::Torch) { c.kind[d] = 2; c.ch[d] = uint8_t(cBehaviorCatalog::get().colour(nd)); }  // 2026-11-05 LED colour
       else if (comps_.contains(packPos(nx, y, nz)) || reg.hasAll(nb, kSolid | kOpaque | kPowerable) ||
                (kDirectComp && (nd.role == SimRole::Switch || nd.role == SimRole::cButton))) c.kind[d] = 4;
       else c.kind[d] = 0;
       if ((c.kind[d] == 1 || c.kind[d] == 2) && !c.nb[d]) ok = false;
+#if LK_SIGNAL_U8
+      if (c.kind[d] == 1 && !c.nbSig[d]) ok = false;
+#endif
     }
     c.top = isFlatWire(w.get(x, y + 1, z)) ? statePtr(w, x, y + 1, z) : nullptr;
+#if LK_SIGNAL_U8
+    c.topSig = c.top ? signalPtr(w, x, y + 1, z) : nullptr;
+    if (c.top && !c.topSig) ok = false;
+#endif
     c.fast = ok;
     for (int d = 0; d < 4; ++d) { c.emitNet[d] = -1; c.emitIdx[d] = -1; }
   }
@@ -1458,7 +1524,13 @@ void cSignalSim::buildNets(ChunkMap& w) {
       if (!area_.contains(x, z)) continue;
       wireLoc_[k] = {int32_t(id), int32_t(a.keys.size())};
       a.keys.push_back(k); a.st.push_back(statePtr(w, x, y, z)); a.via.push_back(uint8_t(isVia(w.get(x, y, z))));
+#if LK_SIGNAL_U8
+      a.sg.push_back(signalPtr(w, x, y, z));
+#endif
     }
+#if LK_SIGNAL_U8
+    a.oldSg.resize(a.keys.size());
+#endif
     a.old.resize(a.keys.size()); a.stamp.assign(a.keys.size(), 0); a.level.assign(a.keys.size(), 0);  // PlayL2 #11
   }
   for (size_t id = 0; id < nets_.size(); ++id) {  // CSR links (all indices known now)
@@ -1501,7 +1573,15 @@ void cSignalSim::buildNets(ChunkMap& w) {
     for (auto& d : k6) {
       const int nx = x + d[0], ny = y + d[1], nz = z + d[2];
       const BlockId nb = w.get(nx, ny, nz);
+#if LK_SIGNAL_U8
+      if (isFlatWire(nb)) {
+        CellState* p = statePtr(w, nx, ny, nz); uint8_t* q = signalPtr(w, nx, ny, nz);
+        if (p && q) { f.wires.push_back(p); f.wiresSig.push_back(q); }
+        continue;
+      }
+#else
       if (isFlatWire(nb)) { if (CellState* p = statePtr(w, nx, ny, nz)) f.wires.push_back(p); continue; }
+#endif
       if (reg.has(nb, kPowerable) || comps_.contains(packPos(nx, ny, nz))) { ok = false; break; }
     }
     if (ok) lampFast_.emplace(k, std::move(f));
@@ -1751,7 +1831,7 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
     const BlockId below = w.get(x, y - 1, z);
     if (viaAxis(below) == 0) {
       in.bottomViaValid = true;
-      in.bottomVia = std::min(stValue(w.getState(x, y - 1, z)), kMaxSignal);
+      in.bottomVia = std::min(lkWireStrength(w, x, y - 1, z), int(kMaxSignal));
     }
   }
   if (role == SimRole::Watchor) {  // B9 2026-11-12 (JD): the eye watches the one cell directly ahead (front)
@@ -1782,14 +1862,14 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
   if (fastInputs && c.fast) {
     for (int d = 0; d < 4; ++d) {
       switch (c.kind[d]) {
-        case 1: in.side[d] = cTraceConn::sideOn(*c.nb[d], -kDirX[d], 0, -kDirZ[d]) ? std::min(stValue(*c.nb[d]), kMaxSignal) : 0; in.ch[d] = c.ch[d]; break;  // SW-H2 clamp (see inputFrom)
+        case 1: in.side[d] = cTraceConn::sideOn(*c.nb[d], -kDirX[d], 0, -kDirZ[d]) ? std::min(compNbVal(c, d), int(kMaxSignal)) : 0; in.ch[d] = c.ch[d]; break;  // SW-H2 clamp (see inputFrom)
         case 2: in.side[d] = stValue(*c.nb[d]) ? kMaxSignal : 0; in.ch[d] = c.ch[d]; break;
         case 3: in.ch[d] = c.ch[d]; break;
         case 4: in.side[d] = inputFrom(w, x, y, z, d); break;
         default: break;
       }
     }
-    if (c.top) in.top = std::min(stValue(*c.top), kMaxSignal);  // SW-H2 clamp
+    if (c.top) in.top = std::min(compTopVal(c), int(kMaxSignal));  // SW-H2 clamp
     return true;
   }
   for (int d = 0; d < 4; ++d) {
@@ -1797,7 +1877,7 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
     const BlockDef nd = blockRegistry().def(w.get(x + kDirX[d], y, z + kDirZ[d]));
     if (const int sc = cBehaviorCatalog::get().colour(nd)) in.ch[d] = uint8_t(sc);  // 2026-11-05: Trace + LED colour
   }
-  if (isFlatWire(w.get(x, y + 1, z))) in.top = std::min(stValue(w.getState(x, y + 1, z)), kMaxSignal);  // SW-H2 clamp
+  if (isFlatWire(w.get(x, y + 1, z))) in.top = std::min(lkWireStrength(w, x, y + 1, z), int(kMaxSignal));  // SW-H2 clamp
   return false;
 }
 
@@ -2388,10 +2468,13 @@ void cSignalSim::hsPropagateFull(ChunkMap& w, const DirtyFn& dirty) {
   // 3) Wires: reset, then bucket BFS from all sources (strongest first => max strength wins).
   std::vector<std::pair<int64_t, CellState>> old;
   old.reserve(wires_.size());
+  std::vector<uint8_t> oldSg;  // 8-bit Trace: plane bytes parallel to `old` (stays empty with the flag off)
+  if constexpr (kSignalU8) oldSg.reserve(wires_.size());
   auto resetWire = [&](int64_t k) {
     int x, y, z; unpackPos(k, x, y, z);
     if (!area_.contains(x, z)) return;
     old.push_back({k, w.getState(x, y, z)});
+    if constexpr (kSignalU8) { oldSg.push_back(w.getSignal(x, y, z)); w.setSignal(x, y, z, 0); }
     w.setState(x, y, z, cTraceConn::withValue(w.getState(x, y, z), 0));  // PlayL: keep connection bits
   };
   for (int64_t k : wires_) resetWire(k);
@@ -2403,8 +2486,8 @@ void cSignalSim::hsPropagateFull(ChunkMap& w, const DirtyFn& dirty) {
     // s in 65..255 (reachable via a disk-loaded value before the input clamps)
     // was an out-of-bounds array access.
     if (d.role != SimRole::Wire || (isVia(w.get(x, y, z)) && !(viaAx > 0 && viaAxis(w.get(x, y, z)) == viaAx)) || (channel && d.channel != channel) || s <= 0 || s > kMaxSignal) return;
-    if (stValue(w.getState(x, y, z)) >= s || !area_.contains(x, z)) return;
-    w.setState(x, y, z, cTraceConn::withValue(w.getState(x, y, z), s));
+    if (lkWireStrength(w, x, y, z) >= s || !area_.contains(x, z)) return;
+    lkSetWireStrength(w, x, y, z, s);
     buckets_[s].push_back(packPos(x, y, z));
   };
   for (auto& [k, lit] : torchNext_) {
@@ -2506,17 +2589,17 @@ void cSignalSim::hsPropagateFull(ChunkMap& w, const DirtyFn& dirty) {
   for (int s = kMaxSignal; s >= 1; --s)
     for (size_t i = 0; i < buckets_[s].size(); ++i) {
       int x, y, z; unpackPos(buckets_[s][i], x, y, z);
-      if (stValue(w.getState(x, y, z)) != s) continue;  // superseded by a stronger source
+      if (lkWireStrength(w, x, y, z) != s) continue;  // superseded by a stronger source
       const bool selfVia = isVia(w.get(x, y, z));
       forEachLink(x, y, z, [&](int nx, int ny, int nz) {
-        const int ns = (selfVia || isVia(w.get(nx, ny, nz))) ? s : s - 1;  // vias are lossless
-        if (ns <= 0 || stValue(w.getState(nx, ny, nz)) >= ns) return;
+        const int ns = (selfVia || isVia(w.get(nx, ny, nz))) ? s : wireDecay(s);  // vias are lossless
+        if (ns <= 0 || lkWireStrength(w, nx, ny, nz) >= ns) return;
         // Bug hunt #17 (2026-11-08): preserve the connection-state bits like every
         // sibling flood path (seed/reset/pulse/hsPropagateNet). The bare CellState(ns)
         // zeroed bits 7..15, so a custom-masked wire reached by the full pass silently
         // reverted to auto-connect and the clobbered state was saved. JD's Signal
         // Propagation Law: those bits ARE propagation semantics; preserve them exactly.
-        w.setState(nx, ny, nz, cTraceConn::withValue(w.getState(nx, ny, nz), ns));
+        lkSetWireStrength(w, nx, ny, nz, ns);
         // B-M4 (P3-2): NO direct strengthBuf_ write here any more. The
         // incremental path records only FINAL changed cells (per-net
         // pending lists, replayed by hsApplyStrengthPending); this loop
@@ -2537,7 +2620,7 @@ void cSignalSim::hsPropagateFull(ChunkMap& w, const DirtyFn& dirty) {
       std::vector<int64_t> next;
       for (size_t fi = 0; fi < frontier.size(); ++fi) {  // via hops cost no reach: same frontier
         int a, b, c; unpackPos(frontier[fi], a, b, c);
-        if (stValue(w.getState(a, b, c)) < s) w.setState(a, b, c, cTraceConn::withValue(w.getState(a, b, c), s));
+        if (lkWireStrength(w, a, b, c) < s) lkSetWireStrength(w, a, b, c, s);
         const bool selfVia = isVia(w.get(a, b, c));
         forEachLink(a, b, c, [&](int nx, int ny, int nz) {
           const int64_t nk = packPos(nx, ny, nz);
@@ -2554,11 +2637,14 @@ void cSignalSim::hsPropagateFull(ChunkMap& w, const DirtyFn& dirty) {
   // strength. Seeds, BFS improvements and pulse floods all terminate in
   // these cells, so this set is exactly the incremental path's set.
   std::vector<std::pair<int64_t, uint8_t>> strengthPending;
-  for (auto& [k, prev] : old) {
+  for (size_t oi = 0; oi < old.size(); ++oi) {
+    const auto& [k, prev] = old[oi];
     int x, y, z; unpackPos(k, x, y, z);
-    if (w.getState(x, y, z) != prev) {
+    bool changed = w.getState(x, y, z) != prev;
+    if constexpr (kSignalU8) changed = changed || w.getSignal(x, y, z) != oldSg[oi];
+    if (changed) {
       dirty(x, y, z);
-      strengthPending.push_back({k, uint8_t(stValue(w.getState(x, y, z)))});
+      strengthPending.push_back({k, uint8_t(lkWireStrength(w, x, y, z))});
     }
   }
   for (const auto& [key, s] : strengthPending) strengthBuf_.set(strengthBuf_.slotFor(uint64_t(key)), s);
@@ -2589,7 +2675,7 @@ void cSignalSim::hsPrepIncremental(ChunkMap& w) {
     nw.seeds.clear(); nw.pulses.clear(); nw.strength.clear();
     if (deferZero) continue;
     NetArr& a = netArr_[size_t(id)];
-    for (size_t i = 0; i < a.st.size(); ++i) { a.old[i] = *a.st[i]; *a.st[i] = cTraceConn::withValue(*a.st[i], 0); }
+    for (size_t i = 0; i < a.st.size(); ++i) netSnapZero(a, i);
     // M9 (Archie ruling 4): this cycle rewrites the net's wire state through cached
     // pointers (here and in hsPropagateNet, no DirtyFn): mark each touched sub-chunk stale
     // so the CoW snapshot is republished in the next batched publish.
@@ -2723,7 +2809,7 @@ void cSignalSim::hsPropagateNet(ChunkMap& w, int32_t netId, const DirtyFn& /*dir
     std::sort(nw.seeds.begin(), nw.seeds.end());
     if (nw.pulses.empty() && nw.lastGen == netGen_ && nw.seeds == nw.lastSeeds) {
       if (!acDeferZeroOn()) {
-        for (size_t i = 0; i < a.st.size(); ++i) *a.st[i] = a.old[i];
+        for (size_t i = 0; i < a.st.size(); ++i) netRestore(a, i);
       }
       nw.strength.clear();
       sameSeedSkips_.fetch_add(1, std::memory_order_relaxed);
@@ -2733,7 +2819,7 @@ void cSignalSim::hsPropagateNet(ChunkMap& w, int32_t netId, const DirtyFn& /*dir
     nw.lastGen = nw.pulses.empty() ? netGen_ : 0;  // pulse values are not a seed-only result
   }
   if (acDeferZeroOn()) {
-    for (size_t i = 0; i < a.st.size(); ++i) { a.old[i] = *a.st[i]; *a.st[i] = cTraceConn::withValue(*a.st[i], 0); }
+    for (size_t i = 0; i < a.st.size(); ++i) netSnapZero(a, i);
     int64_t lastSub = INT64_MIN;
     for (int64_t k : a.keys) {
       int x, y, z; unpackPos(k, x, y, z);
@@ -2759,33 +2845,31 @@ void cSignalSim::hsPropagateNet(ChunkMap& w, int32_t netId, const DirtyFn& /*dir
         if (int(a.level[size_t(li)]) != s) continue;
         for (int32_t e = a.adjStart[size_t(li)]; e < a.adjStart[size_t(li) + 1]; ++e) {
           const int32_t nj = a.adj[size_t(e)];
-          const int ns = (a.via[size_t(li)] || a.via[size_t(nj)]) ? s : s - 1;
+          const int ns = (a.via[size_t(li)] || a.via[size_t(nj)]) ? s : wireDecay(s);
           if (ns <= 0 || int(a.level[size_t(nj)]) >= ns) continue;
           a.level[size_t(nj)] = uint8_t(ns);
           lb[size_t(ns)].push_back(nj);
         }
       }
     for (size_t i = 0; i < a.st.size(); ++i)
-      *a.st[i] = cTraceConn::withValue(*a.st[i], int(a.level[i]));
+      netSet(a, i, int(a.level[i]));
   } else {
   // Apply this net's recorded seeds, in legacy seed order, to net-local buckets.
   for (const auto& [li, s] : nw.seeds) {
     if (s <= 0 || s > kMaxSignal) continue;  // SW-H2 defense-in-depth: lb is sized kMaxSignal + 1
-    CellState* p = a.st[size_t(li)];
-    if (stValue(*p) >= s) continue;
-    *p = cTraceConn::withValue(*p, s);
+    if (netVal(a, size_t(li)) >= s) continue;
+    netSet(a, size_t(li), s);
     lb[size_t(s)].push_back(li);
   }
   for (int s = kMaxSignal; s >= 1; --s)
     for (size_t i = 0; i < lb[size_t(s)].size(); ++i) {  // size re-read: lossless via links append to s
       const int32_t li = lb[size_t(s)][i];
-      if (stValue(*a.st[size_t(li)]) != s) continue;
+      if (netVal(a, size_t(li)) != s) continue;
       for (int32_t e = a.adjStart[size_t(li)]; e < a.adjStart[size_t(li) + 1]; ++e) {
         const int32_t nj = a.adj[size_t(e)];
-        const int ns = (a.via[size_t(li)] || a.via[size_t(nj)]) ? s : s - 1;
-        CellState* p = a.st[size_t(nj)];
-        if (ns <= 0 || stValue(*p) >= ns) continue;
-        *p = cTraceConn::withValue(*p, ns);
+        const int ns = (a.via[size_t(li)] || a.via[size_t(nj)]) ? s : wireDecay(s);
+        if (ns <= 0 || netVal(a, size_t(nj)) >= ns) continue;
+        netSet(a, size_t(nj), ns);
         lb[size_t(ns)].push_back(nj);
       }
     }
@@ -2799,7 +2883,7 @@ void cSignalSim::hsPropagateNet(ChunkMap& w, int32_t netId, const DirtyFn& /*dir
       next.clear();
       for (size_t fi = 0; fi < frontier.size(); ++fi) {  // via hops cost no reach: same frontier
         const int32_t li = frontier[fi];
-        if (stValue(*a.st[size_t(li)]) < s) *a.st[size_t(li)] = cTraceConn::withValue(*a.st[size_t(li)], s);
+        if (netVal(a, size_t(li)) < s) netSet(a, size_t(li), s);
         for (int32_t e = a.adjStart[size_t(li)]; e < a.adjStart[size_t(li) + 1]; ++e) {
           const int32_t nj = a.adj[size_t(e)];
           if (a.stamp[size_t(nj)] == gen) continue;
@@ -2812,11 +2896,11 @@ void cSignalSim::hsPropagateNet(ChunkMap& w, int32_t netId, const DirtyFn& /*dir
   }
   nw.strength.clear();
   for (size_t i = 0; i < a.st.size(); ++i)
-    if (*a.st[i] != a.old[i]) {
+    if (netChanged(a, i)) {
       // Step 1: strength -> buffer slot, no remesh. Deferred: slotFor/set are
       // not thread-safe; hsApplyStrengthPending replays these on the sim
       // thread in canonical (net, cell) order Ã¢â‚¬â€ the legacy final-loop order.
-      nw.strength.push_back({a.keys[i], uint8_t(stValue(*a.st[i]))});
+      nw.strength.push_back({a.keys[i], uint8_t(netVal(a, i))});
     }
 }
 
@@ -2899,14 +2983,18 @@ void cSignalSim::hsLampsBatch(const std::vector<int64_t>& keys, ChunkMap& w, con
     const LampFast* fast = nullptr;
     if (!fullPass_) if (const auto it = lampFast_.find(k); it != lampFast_.end()) fast = &it->second;
     if (fast) {  // 2026-11-01 PlayL fix: fast wires, soft and hard combine by max; v is never reset
+#if LK_SIGNAL_U8
+      for (const uint8_t* q : fast->wiresSig) v = std::max(v, int(*q));
+#else
       for (const CellState* p : fast->wires) v = std::max(v, int(stValue(*p)));
+#endif
       // N4: always sample soft/hard neighbours (maps may refill mid-tick; empty-gate skipped lamp updates)
       for (auto& d : k6) v = std::max({v, softPower(x + d[0], y + d[1], z + d[2]), hardPower(w, x + d[0], y + d[1], z + d[2])});
     } else {
     v = hardPower(w, x, y, z);
     for (auto& d : k6) {
       const int nx = x + d[0], ny = y + d[1], nz = z + d[2];
-      if (isFlatWire(w.get(nx, ny, nz))) v = std::max(v, int(stValue(w.getState(nx, ny, nz))));
+      if (isFlatWire(w.get(nx, ny, nz))) v = std::max(v, lkWireStrength(w, nx, ny, nz));
       else if (const int hp = hardPower(w, nx, ny, nz); hp > 0) v = std::max(v, hp);
       else v = std::max(v, softPower(nx, ny, nz));  // 2026-11-01: soft-powered block lights attached lamps
     }
@@ -2923,7 +3011,7 @@ void cSignalSim::hsLampsBatch(const std::vector<int64_t>& keys, ChunkMap& w, con
       }
     }
     if (fast) {
-      CellState ns = fast->color ? makeState(v, 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
+      CellState ns = fast->color ? makeState(lampShade(v), 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
       // Cortana 2026-10-15 1900: a directional plain lamp (the Emitor) keeps its facing bits.
       // Plain non-directional lamps only ever hold 0/1, so their states are unchanged.
       if (!fast->color && (*fast->self & 0x0180) && reg.has(w.get(x, y, z), kDirectional))
@@ -2940,7 +3028,7 @@ void cSignalSim::hsLampsBatch(const std::vector<int64_t>& keys, ChunkMap& w, con
       return;
     }
     const bool color = reg.def(w.get(x, y, z)).role == SimRole::ColorLamp;
-    CellState ns = color ? makeState(v, 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
+    CellState ns = color ? makeState(lampShade(v), 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
     if (!color && reg.has(w.get(x, y, z), kDirectional))  // Cortana 2026-10-15 1900: keep the Emitor's facing
       ns = CellState(ns | (w.getState(x, y, z) & 0x0180));
     const CellState cur = w.getState(x, y, z), shown = delayed(k, cur, ns);

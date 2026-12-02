@@ -184,6 +184,13 @@ struct SubChunk {
   // Allocated on the first non-zero write. Copyable: CoW / world snapshots copy SubChunk by value.
   std::vector<uint8_t> signal;
   uint8_t signalAt(int x, int y, int z) const { return signal.empty() ? uint8_t(0) : signal[size_t(index(x, y, z))]; }
+  /// Stable pointer to one plane byte for cached fast paths (the signal sim's per-net arrays). Allocates the
+  /// plane (all zero) on first use; the vector is never resized afterwards, so the pointer lives as long as
+  /// this sub-chunk, exactly like a pointer into `state`.
+  uint8_t* signalSlot(int x, int y, int z) {
+    if (signal.empty()) signal.assign(size_t(kSubChunkVolume), uint8_t(0));
+    return &signal[size_t(index(x, y, z))];
+  }
   /// Stores one plane byte; returns true when the stored value changed.
   bool setSignal(int x, int y, int z, uint8_t v) {
     if (signal.empty()) {

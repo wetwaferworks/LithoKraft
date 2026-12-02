@@ -10,6 +10,7 @@
 #pragma once
 #include <string>
 #include "litholattice/render/pbr_transparency_tiers.h"  // PbrTransparencyTier for pbrTier
+#include "lithokraft/content/signal_range.h"  // kSignalU8: 8-bit Trace default sim distance
 
 namespace lithokraft {
 
@@ -46,7 +47,7 @@ struct GameSettings {
   std::string renderer = "vulkan";
   bool vsync = true;      ///< 2026-10-24 (JD): default ON. boot-only: the window is created with it
   int tps = 32;           ///< one of kSettingsTpsModes (kDefaultTps)
-  int tickRadius = 6;     ///< 2026-10-24 (JD): default 6. simulation distance, 0..512 chunks; boot-only. F56-10 (JD 2026-10-17): default 8; 16/32 are stress-test options; env LL_SIM_TICK_RADIUS (was 16 since F55-5)
+  int tickRadius = kSignalU8 ? 16 : 6;  ///< 8-bit Trace (LK_SIGNAL_U8): default 16 chunks with the flag on (saved values kept). 2026-10-24 (JD): default 6. simulation distance, 0..512 chunks; boot-only. F56-10 (JD 2026-10-17): default 8; 16/32 are stress-test options; env LL_SIM_TICK_RADIUS (was 16 since F55-5)
   bool euv = true;        ///< the lithographed EUV-tier sim domain
   int mesher = 0;         ///< index into kSettingsMesherNames; boot-only (world (re)load):
                           ///< 0 = PackedVertex (classic chunk programs), 1 = BinaryQuad

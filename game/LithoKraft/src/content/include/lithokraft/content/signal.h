@@ -390,6 +390,11 @@ class cSignalSim {
     CellState* nb[4] = {};
     CellState* top = nullptr;
     CellState* self = nullptr;
+#if LK_SIGNAL_U8
+    // 8-bit Trace: plane bytes parallel to nb / top (wire neighbours only; null elsewhere).
+    uint8_t* nbSig[4] = {};
+    uint8_t* topSig = nullptr;
+#endif
     // PlayL2 #7: emit target wire (net, local idx) per absolute dir; -1 = none (filled in buildNets).
     int32_t emitNet[4] = {-1, -1, -1, -1};
     int32_t emitIdx[4] = {-1, -1, -1, -1};
@@ -588,6 +593,10 @@ private:
     std::vector<int64_t> keys; std::vector<CellState*> st; std::vector<int32_t> adjStart, adj;
     std::vector<CellState> old; std::vector<uint32_t> stamp; std::vector<uint8_t> via;
     std::vector<uint8_t> level;  // PlayL2 #11: SoA net power (contiguous); flood writes here, syncs to CellState*
+#if LK_SIGNAL_U8
+    // 8-bit Trace: plane byte per wire, parallel to st, and its pre-flood copy (change detection).
+    std::vector<uint8_t*> sg; std::vector<uint8_t> oldSg;
+#endif
     uint32_t pulseGen = 0;  // per-net pulse visited epoch (was the shared stampGen_ for this net's
                             // stamps; stamp arrays are per-net, so a per-net epoch is equivalent)
   };
@@ -610,7 +619,12 @@ private:
   std::array<std::vector<std::pair<int32_t, int32_t>>, kMaxSignal + 1> nbuckets_;
   uint32_t stampGen_ = 0;
   // Lamps fed only by wires: cached pointers to themselves and their wire neighbours.
-  struct LampFast { CellState* self; std::vector<CellState*> wires; bool color; };
+  struct LampFast {
+    CellState* self; std::vector<CellState*> wires; bool color;
+#if LK_SIGNAL_U8
+    std::vector<uint8_t*> wiresSig;  // 8-bit Trace: plane bytes of `wires`, same order
+#endif
+  };
   std::unordered_map<int64_t, LampFast> lampFast_;
   size_t netColumns_ = 0;
   std::vector<std::pair<int64_t, const ChunkColumn*>> netColPtrs_;  // columns the cached pointers reach (indexed cells + 8 neighbours), as built
