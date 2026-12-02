@@ -7,6 +7,7 @@
 #include "litholattice/storage/file_contract.h"
 #include "litholattice/render/material_payload.h"
 #include "lithokraft/content/blocks.h"
+#include "lithokraft/content/signal_plane.h"  // 2026-12-02: lkStrengthV3ToV4 (SGNL v4)
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -49,6 +50,79 @@ std::optional<storage::Bytes> cWorldSave::migrateSignalV2ToV3(const storage::Byt
   }
   if (!r.ok()) return std::nullopt;
   return w.out;
+}
+
+std::optional<storage::Bytes> cWorldSave::migrateSignalV3ToV4(const storage::Bytes& v3) {
+  // v3 entry: u64 key, 10x u8 (out, out2, pulse, prevIn, prevSide, prevClk, history, timer, channel, beacon),
+  // u16 historyHi, u16 n, 2*n key bytes. v4 inserts u8 scale (=1) after historyHi.
+  storage::ByteReader r(v3.data(), v3.size());
+  storage::ByteWriter w;
+  while (r.ok() && !r.done()) {
+    w.u64(r.u64());
+    w.u8(lkStrengthV3ToV4(r.u8()));  // out
+    w.u8(lkStrengthV3ToV4(r.u8()));  // out2
+    for (int i = 0; i < 8; ++i) w.u8(r.u8());
+    w.u16(r.u16());  // historyHi
+    w.u8(1);         // scale: role fields still in the old 0..64 scale
+    const uint16_t n = r.u16();
+    w.u16(n);
+    for (uint16_t i = 0; i < n; ++i) { w.u8(r.u8()); w.u8(r.u8()); }
+    if (!r.ok()) return std::nullopt;
+  }
+  if (!r.ok()) return std::nullopt;
+  return w.out;
+}
+
+storage::PayloadType cWorldSave::signalPlanePayload() {
+  // v1: u8 sub-chunk count, then per sub-chunk u8 sy, u16 non-zero cell count, and per cell u16 index
+  // (SubChunk::index) + u8 value. omitEmpty: a column whose plane is all zero (always, with LK_SIGNAL_U8 off)
+  // encodes exactly as before, and a build that predates the plane skips the unknown tag.
+  storage::PayloadType t;
+  t.tag = kSignalPlaneTag;
+  t.version = 1;
+  t.omitEmpty = true;
+  t.save = [](const ChunkColumn& c) {
+    storage::ByteWriter w;
+    uint8_t subs = 0;
+    for (const auto& s : c.subs) {
+      if (!s || s->signal.empty()) continue;
+      for (uint8_t v : s->signal)
+        if (v) { ++subs; break; }
+    }
+    if (subs == 0) return w.out;
+    w.u8(subs);
+    for (int sy = 0; sy < kSubChunks; ++sy) {
+      const auto& s = c.subs[size_t(sy)];
+      if (!s || s->signal.empty()) continue;
+      uint16_t n = 0;
+      for (uint8_t v : s->signal) n += uint16_t(v != 0);
+      if (n == 0) continue;
+      w.u8(uint8_t(sy));
+      w.u16(n);
+      for (int i = 0; i < kSubChunkVolume; ++i)
+        if (s->signal[size_t(i)]) { w.u16(uint16_t(i)); w.u8(s->signal[size_t(i)]); }
+    }
+    return w.out;
+  };
+  t.load = [](const storage::Bytes& b, ChunkColumn& c) {
+    if (b.empty()) return true;
+    storage::ByteReader r(b.data(), b.size());
+    const uint8_t subs = r.u8();
+    for (uint8_t k = 0; k < subs && r.ok(); ++k) {
+      const uint8_t sy = r.u8();
+      const uint16_t n = r.u16();
+      if (!r.ok() || sy >= kSubChunks || !c.subs[size_t(sy)] || n > kSubChunkVolume) return false;  // plane with no block data: corrupt
+      SubChunk& s = *c.subs[size_t(sy)];
+      for (uint16_t j = 0; j < n && r.ok(); ++j) {
+        const uint16_t i = r.u16();
+        const uint8_t v = r.u8();
+        if (!r.ok() || i >= kSubChunkVolume) return false;
+        s.setSignal(i & 15, i >> 8, (i >> 4) & 15, v);  // index = (y << 8) | (z << 4) | x
+      }
+    }
+    return r.ok() && r.done();
+  };
+  return t;
 }
 
 storage::PayloadType cWorldSave::postTextPayload() {
@@ -100,6 +174,9 @@ cWorldSave::cWorldSave(std::filesystem::path root, const litholattice::cMaterial
   sig.migrate[2] = [](const storage::Bytes& v2) -> std::optional<storage::Bytes> {
     return migrateSignalV2ToV3(v2);
   };
+  sig.migrate[3] = [](const storage::Bytes& v3) -> std::optional<storage::Bytes> {
+    return migrateSignalV3ToV4(v3);  // only reached by a build whose kStateVersion is 4 (LK_SIGNAL_U8)
+  };
   sig.save = [](const ChunkColumn& c) {
     // Archie Phase 3c: SGNL export always rides the LF encode context (no exporting_ mutex).
     const auto* m = static_cast<const std::map<uint64_t, std::vector<uint8_t>>*>(storage::cLfWorldStore::tlsEncodeContext());
@@ -118,6 +195,8 @@ cWorldSave::cWorldSave(std::filesystem::path root, const litholattice::cMaterial
   // (ChunkColumn::cellTextKey), u16 length, bytes. omitEmpty: columns without text encode exactly as
   // before, and a build that predates Posts skips the unknown tag (the text is simply not shown).
   payloads_.add(postTextPayload());
+  // 2026-12-02 (8-bit Trace): "SGPT" per-cell uint8 signal plane. omitEmpty, so with LK_SIGNAL_U8 off no file changes.
+  payloads_.add(signalPlanePayload());
   // PBR chunk materials (phase 2): the engine's MATS payload persists the per-voxel material
   // bytes as string IDs (see render/material_payload.h). The registry must outlive the stores.
   if (materials) payloads_.add(litholattice::makeMaterialPayload(*materials));

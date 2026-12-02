@@ -296,15 +296,22 @@ class cPulsor final : public cCompBehavior {
     // value (no hold). The output comes from memory, so the same-tick settle cannot cascade a chain in one
     // tick: each Pulsor adds exactly one tick (1, 2, 3 ...). prevIn = last back value; bit 7 = this tick
     // was a relay fire (data <= 64 never sets it). Clocked mode unchanged (fires on the edge tick).
-    const bool edge = clock == 0 && m.prevClk == 0 && data > 0 && (m.prevIn & 127) == 0;
+    // 2026-12-02 (LK_SIGNAL_U8): prevIn holds the full 0..255 back value, so the relay flag cannot sit in its
+    // bit 7 any more; it lives in the saved beacon byte (unused by the Pulsor). Off: bit 7 exactly as before.
+    const bool edge = clock == 0 && m.prevClk == 0 && data > 0 && (kSignalU8 ? m.prevIn : (m.prevIn & 127)) == 0;
     const int pending = m.prevSide <= kMaxSignal ? int(m.prevSide) : 0;
     m.prevSide = uint8_t(edge ? data : 0);
     const bool clockFire = clock > 0 && m.prevClk == 0 && data > 0;
     const bool relay = !clockFire && pending > 0;
     const bool fire = clockFire || relay;
     m.prevClk = uint8_t(clock);
-    const bool lastRelay = (m.prevIn & 128) != 0;
-    m.prevIn = uint8_t(data | (relay ? 128 : 0));
+    const bool lastRelay = kSignalU8 ? m.beacon : (m.prevIn & 128) != 0;
+    if constexpr (kSignalU8) {
+      m.prevIn = uint8_t(data);
+      m.beacon = relay;
+    } else {
+      m.prevIn = uint8_t(data | (relay ? 128 : 0));
+    }
     m.timer = fire ? kPulsorAnimTicks : (m.timer ? m.timer - 1 : 0);
     // 2026-11-01 (JD, PlayK): fires on one tick, stays high for cPulseRules::holdTicks() ticks
     // (default 4) so it can hold a Multiplexor open for an exact window. The held value is the

@@ -178,6 +178,23 @@ struct PackedMaterials {
 struct SubChunk {
   VoxelPalette blocks{kSubChunkVolume};
   std::array<CellState, kSubChunkVolume> state{};  // see CellState helpers in block.h
+  // 8-bit Trace upgrade (LK_SIGNAL_U8, 2026-12-02): the uint8 signal plane. One byte per cell, beside
+  // `state`: bit 7 of CellState is facing, so a 0..255 strength cannot live in bits 0-6. Empty == every
+  // cell reads 0 (a world that never writes the plane pays 24 bytes per sub-chunk and persists nothing).
+  // Allocated on the first non-zero write. Copyable: CoW / world snapshots copy SubChunk by value.
+  std::vector<uint8_t> signal;
+  uint8_t signalAt(int x, int y, int z) const { return signal.empty() ? uint8_t(0) : signal[size_t(index(x, y, z))]; }
+  /// Stores one plane byte; returns true when the stored value changed.
+  bool setSignal(int x, int y, int z, uint8_t v) {
+    if (signal.empty()) {
+      if (v == 0) return false;
+      signal.assign(size_t(kSubChunkVolume), uint8_t(0));
+    }
+    uint8_t& cell = signal[size_t(index(x, y, z))];
+    if (cell == v) return false;
+    cell = v;
+    return true;
+  }
   // PBR chunk materials (phase 2): per-voxel 8-bit index into the column's materialPalette
   // (below), held in PackedMaterials (audit F2): distinct bytes once plus ceil(log2 n)-bit
   // indices -- the MATS codec's scheme -- so a uniform sub-chunk costs a byte instead of
@@ -196,6 +213,7 @@ struct SubChunk {
     nonAir += uint16_t((id != kAirStableId) - (c != kAirStableId));
     blocks.set(i, id);
     state[index(x, y, z)] = 0;
+    if (!signal.empty()) signal[size_t(index(x, y, z))] = 0;  // a replaced block starts with no signal
     // materials[] is left untouched: the material byte is the caller's to assign (a replaced
     // block keeps its predecessor's material until reassigned; fresh voxels read 0).
   }

@@ -24,6 +24,7 @@
 #include "lithokraft/engine.h"
 #include "lithokraft/content/component.h"
 #include "lithokraft/content/scheduled_output.h"  // 2026-11-04 (JD t4304u)
+#include "lithokraft/content/signal_range.h"  // 2026-12-02: LK_SIGNAL_U8 switch (kSignalU8) for kStateVersion
 #include "litholattice/world/chunk_map.h"
 
 namespace lithokraft {
@@ -347,7 +348,11 @@ class cSignalSim {
   /// key pulses) of every component, grouped by chunk column key (ChunkKey::make), in a versioned
   /// byte layout (kStateVersion). Everything else the sim needs is in the blocks and cell states,
   /// so scan() + importState() after a load restores the sim exactly.
-  static constexpr uint16_t kStateVersion = 3;  // v3 (2026-10-24): + u16 historyHi after beacon
+  // v3 (2026-10-24): + u16 historyHi after beacon.
+  // v4 (2026-12-02, LK_SIGNAL_U8): + u8 scale after historyHi (1 = a v3 entry whose role fields still hold
+  // 0..64 strengths; the import converts them by role, then the sim writes 0). Built with LK_SIGNAL_U8 off the
+  // sim keeps writing v3, byte-for-byte as before.
+  static constexpr uint16_t kStateVersion = kSignalU8 ? 4 : 3;
   std::map<uint64_t, std::vector<uint8_t>> exportState() const;
   bool importState(const std::vector<uint8_t>& bytes);  ///< false on a malformed blob (nothing applied)
 

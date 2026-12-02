@@ -43,6 +43,7 @@
 #include "lithokraft/game/chunk_streamer.h"
 #include "lithokraft/game/world_save.h"
 #include "litholattice/storage/anvil_region.h"    // P3-2 C-L3 test
+#include "signal_u8_loader_selftest.h"  // 2026-12-02: SGNL v4 + SGPT plane payload tests (8-bit Trace)
 #include "litholattice/storage/file_contract.h"   // P3-2 C-L2 test
 #include "litholattice/world/light_engine.h"      // P3-2 B-L5 test
 #include "litholattice/procgen/shrubs.h"          // spawn garden sprite pins (2026-10-13)
@@ -2154,6 +2155,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
     storage::Bytes bad{1, 2, 3};  // truncated: must fail, not corrupt
     check(!cWorldSave::migrateSignalV1ToV2(bad).has_value(), "save: malformed v1 state fails migration cleanly");
   }
+  fails += runSignalU8LoaderSelfTest();  // 2026-12-02: SGNL v3 -> v4, SGPT plane payload (signal_u8_loader_selftest.h)
   if (timingHandshake) std::printf("  (selftest invoked with --timing-handshake: the handshake section below A/B-compares both modes in-process)\n");
   fails += runHandshakeSelfTest();
   fails += runControlSelfTest();

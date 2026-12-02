@@ -5,6 +5,7 @@
 #include <vector>
 #include "lithokraft/content/randor_rng.h"  // 2026-10-31 (JD): Randor
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 2026-12-02: SGNL v4 role migration, plane accessors
 #include "lithokraft/content/blocks.h"  // PlayB: kRedirectorSelect (Routor)
 #include "lithokraft/content/compiled_comp_table.h"  // 2026-11-01 Option A
 #include <algorithm>
@@ -48,6 +49,36 @@ int sixbitCode(char32_t c) {
 }
 char sixbitChar(int code) { return (code >= 0 && code < 64) ? char(code + 32) : '?'; }
 
+// SGNL v3 -> v4, role part (see signal_plane.h). Classes whose saved memory holds an old-scale strength:
+// Pulsor (last back value, armed relay value, held value; its relay flag moves out of prevIn bit 7 into the
+// saved beacon byte, which no Pulsor otherwise uses), Memor (last write / side), Bitor (west / east / control),
+// If-Or (last raw), Countor (next count, last count), Routor (the two queued outputs). Everything else
+// (Repeator delay line, timers, ids, directions, mode bits) is copied unchanged.
+void lkMigrateMemoryV3ToV4(const cCompBehavior* b, ComponentMemory& m) {
+  if (!b) return;
+  const cBehaviorCatalog& cat = cBehaviorCatalog::get();
+  auto up = [](uint8_t& v) { v = lkStrengthV3ToV4(v); };
+  if (b == cat.component(kPulsor)) {
+    const bool relay = (m.prevIn & 128) != 0;
+    m.prevIn = uint8_t(m.prevIn & 127);
+    up(m.prevIn);
+    if (m.prevSide > 64) m.prevSide = 0;  // a v3 pending value above 64 was ignored by the behaviour
+    up(m.prevSide);
+    up(m.history);
+    m.beacon = relay;
+  } else if (b == cat.component(kMemor)) {
+    up(m.prevIn); up(m.prevSide);
+  } else if (b == cat.component(kBitor)) {
+    up(m.prevIn); up(m.prevSide); up(m.prevClk);
+  } else if (b == cat.component(kIfOr)) {
+    up(m.prevIn);
+  } else if (b == cat.component(kCountor)) {
+    up(m.prevIn); up(m.prevSide);  // prevClk holds the step / reset edge bits
+  } else if (b == cat.component(kRedirectorSelect)) {
+    up(m.prevIn); up(m.prevSide);  // prevClk holds the queued direction
+  }
+}
+
 std::map<uint64_t, std::vector<uint8_t>> cSignalSim::exportState() const {
   std::map<int64_t, const Comp*> sorted;  // deterministic order
   for (const auto& [k, c] : comps_) sorted.emplace(k, &c);
@@ -59,6 +90,7 @@ std::map<uint64_t, std::vector<uint8_t>> cSignalSim::exportState() const {
     w.u64(uint64_t(k));
     w.u8(m.out); w.u8(m.out2); w.u8(m.pulse ? 1 : 0); w.u8(m.prevIn); w.u8(m.prevSide); w.u8(m.prevClk);
     w.u8(m.history); w.u8(m.timer); w.u8(m.channel); w.u8(m.beacon ? 1 : 0); w.u16(m.historyHi);
+    if constexpr (kSignalU8) w.u8(0);  // v4 scale: memory is in the current (0..255) scale
     w.u16(uint16_t(std::min<size_t>(m.keys.size(), 65535)));
     for (size_t i = 0; i < m.keys.size() && i < 65535; ++i) { w.u8(m.keys[i].first); w.u8(m.keys[i].second); }
   }
@@ -68,7 +100,7 @@ std::map<uint64_t, std::vector<uint8_t>> cSignalSim::exportState() const {
 }
 
 bool cSignalSim::importState(const std::vector<uint8_t>& b) {
-  struct Entry { int64_t key; ComponentMemory mem; };
+  struct Entry { int64_t key; ComponentMemory mem; uint8_t scale = 0; };
   std::vector<Entry> entries;
   storage::ByteReader r(b.data(), b.size());
   while (r.ok() && !r.done()) {
@@ -82,6 +114,7 @@ bool cSignalSim::importState(const std::vector<uint8_t>& b) {
     m.out = uint8_t(std::min<int>(r.u8(), kMaxSignal)); m.out2 = uint8_t(std::min<int>(r.u8(), kMaxSignal));
     m.pulse = r.u8() != 0; m.prevIn = r.u8(); m.prevSide = r.u8(); m.prevClk = r.u8();
     m.history = r.u8(); m.timer = r.u8(); m.channel = r.u8(); m.beacon = r.u8() != 0; m.historyHi = r.u16();
+    if constexpr (kSignalU8) e.scale = r.u8();  // v4: 1 = role fields still in the old 0..64 scale
     const uint16_t n = r.u16();
     for (uint16_t i = 0; i < n && r.ok(); ++i) { const uint8_t f = r.u8(); m.keys.emplace_back(f, r.u8()); }
     entries.push_back(std::move(e));
@@ -89,7 +122,10 @@ bool cSignalSim::importState(const std::vector<uint8_t>& b) {
   if (!r.ok()) return false;
   fullPass_ = true;
   for (Entry& e : entries)
-    if (auto it = comps_.find(e.key); it != comps_.end()) it->second.mem = std::move(e.mem);  // component still there
+    if (auto it = comps_.find(e.key); it != comps_.end()) {  // component still there
+      if (e.scale == 1) lkMigrateMemoryV3ToV4(it->second.behavior, e.mem);  // SGNL v3 -> v4, by role
+      it->second.mem = std::move(e.mem);
+    }
   return true;
 }
 

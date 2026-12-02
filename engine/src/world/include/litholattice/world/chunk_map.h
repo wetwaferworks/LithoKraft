@@ -130,6 +130,25 @@ class ChunkMap {
     if (const SubChunk* s = c->subs[size_t(y >> 4)].get()) return s->state[SubChunk::index(x & 15, y & 15, z & 15)];
     return c->edgeShell ? c->edgeShell->stateAt(y >> 4, x & 15, y & 15, z & 15) : 0;  // Q12
   }
+  /// 8-bit Trace upgrade (LK_SIGNAL_U8): the uint8 signal plane beside the block state (SubChunk::signal).
+  /// 0 outside generated columns, in absent sub-chunks and in demoted (edge-shell) columns.
+  uint8_t getSignal(int x, int y, int z) const {
+    if (y < 0 || (y >> 4) >= kSubChunks) return 0;
+    const ChunkColumn* c = column(x >> 4, z >> 4);
+    if (!c) return 0;
+    const SubChunk* s = c->subs[size_t(y >> 4)].get();
+    return s ? s->signalAt(x & 15, y & 15, z & 15) : uint8_t(0);
+  }
+  /// Writes one plane byte like setState(): refused on demoted columns, marks the column dirty and the CoW
+  /// snapshot stale only when the byte changed. No-op outside resident sub-chunks.
+  void setSignal(int x, int y, int z, uint8_t v) {
+    if (y < 0 || y >= kWorldHeight) return;
+    ChunkColumn* c = column(x >> 4, z >> 4);
+    if (c && c->edgeShell) { cColumnEdgeShell::noteRefusedWrite(); return; }
+    if (c && c->subs[y >> 4]) {
+      if (c->subs[y >> 4]->setSignal(x & 15, y & 15, z & 15, v)) { c->markDirty(); if (cow_) cow_->noteStale(x >> 4, y >> 4, z >> 4); }
+    }
+  }
   /// Highest non-air y in world column (x, z), or -1 if empty or not generated.
   int surfaceY(int x, int z) const {
     const ChunkColumn* c = column(x >> 4, z >> 4);

@@ -31,6 +31,10 @@ namespace lithokraft {
 class cWorldSnapshot;  // cWorldSnapshot.h (2026-10-31, Save World)
 
 constexpr uint32_t kSignalTag = storage::fourcc("SGNL");
+/// 2026-12-02 8-bit Trace: per-cell uint8 signal plane (LK_SIGNAL_U8). Payloads load in numeric fourcc order, and the plane
+/// needs the sub-chunks BLKS creates, so the tag must sort after "BLKS" (checked by the static_assert below).
+constexpr uint32_t kSignalPlaneTag = storage::fourcc("SGPT");
+static_assert(kSignalPlaneTag > storage::kBlocksTag, "SGPT must load after BLKS (fourcc order)");
 constexpr uint32_t kPostTextTag = storage::fourcc("PTXT");  ///< 2026-10-25 Posts: per-cell panel text
 
 struct PlayerMeta {
@@ -232,6 +236,13 @@ class cWorldSave {
   /// v2 -> v3 (2026-10-24): appends u16 historyHi = 0 after beacon. Delay index (cell state) is kept,
   /// so an old save keeps its button; the button now means 4 / 8 / 16 / 32 ticks.
   static std::optional<storage::Bytes> migrateSignalV2ToV3(const storage::Bytes& v2);
+  /// v3 -> v4 (2026-12-02, 8-bit Trace): out / out2 scaled x4 saturating at 255 (lkStrengthV3ToV4), then a u8
+  /// scale = 1 inserted after historyHi: the entry's role fields (Pulsor, Memor, Bitor, ...) still hold old-scale
+  /// strengths and the sim converts them at import, when the component class is known. Delay lines, timers,
+  /// channels and keys are copied byte for byte. nullopt on a truncated or trailing-garbage blob.
+  static std::optional<storage::Bytes> migrateSignalV3ToV4(const storage::Bytes& v3);
+  /// 2026-12-02 (8-bit Trace): the "SGPL" payload codec for the uint8 signal plane (public for the selftests).
+  static storage::PayloadType signalPlanePayload();
   /// 2026-10-25 (JD, Posts): the "PTXT" payload codec (public for the selftests).
   static storage::PayloadType postTextPayload();
   /// Every queued write on disk; returns false when any store's flush failed
