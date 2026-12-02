@@ -20,6 +20,7 @@
 #include "components/countor.h"  // 2026-12-02
 #include "components/pin_bands.h"  // 2026-12-02: pin-band tables from kMaxSignal
 #include "signal_u8_selftest.h"  // 2026-12-02: 8-bit Trace (LK_SIGNAL_U8) harness, Mr Data
+#include "signal_sat_u8_selftest.h"  // 2026-12-02: saturating uint8 helpers, exhaustive tests (Master Chief)
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
 #include <format>
@@ -4750,6 +4751,7 @@ int runSignalSelfTest() {
     }
   }
   fails += runSignalU8SelfTest();  // 2026-12-02: 8-bit Trace harness (signal_u8_selftest.h)
+  fails += runSatU8SelfTest();  // 2026-12-02: signal_sat_u8.h exhaustive saturation tests (signal_sat_u8_selftest.h)
   return fails;
 }
 
