@@ -189,12 +189,14 @@ class cTimerBuffer final : public cCompBehavior {
       }
     }
     m.prevIn = powered;
-    const int out = std::min(count, kMaxSignal);
+    // 8-bit Trace (on): the output is a signal LEVEL, so ticks scale x4 saturating (as the byte migration does to a
+    // v3 save's saved output), while the display byte (plane, readout, shade) carries the exact tick count 0..255.
+    const int out = kSignalU8 ? lkTimerOutLevel(count) : std::min(count, kMaxSignal);
     if constexpr (kSignalU8) m.prevSide = uint8_t(count);
-    return lkLevelStep({out, 0, makeState(out, f, aux, out > 0)}, out);
+    return lkLevelStep({out, 0, makeState(out, f, aux, out > 0)}, kSignalU8 ? count : out);
   }
   bool quiescent(CellState s, const ComponentMemory& m) const override { return once(s) && countOf(s, m) == 0 && !m.prevIn; }
-  int readLevel(CellState s, const ComponentMemory& m) const override { return countOf(s, m); }
+  int readLevel(CellState s, const ComponentMemory& m) const override { return kSignalU8 ? lkTimerOutLevel(countOf(s, m)) : countOf(s, m); }
   std::optional<CellState> use(CellState st, ComponentMemory&) const override {
     int idx = stepIndex(st) + 1, aux = stAux(st) & 1;
     if (idx == 4) { idx = 0; aux ^= 1; }

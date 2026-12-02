@@ -43,8 +43,14 @@ inline void lkSetWireStrength(ChunkMap& w, int x, int y, int z, int s) {
 /// out / out2 are scaled by the byte migration (cWorldSave::migrateSignalV3ToV4) for every component.
 void lkMigrateMemoryV3ToV4(const cCompBehavior* b, ComponentMemory& m);
 
-/// TimerBuffer reload, in ticks: a full byte on (1..255, never scaled by 4: whether ticks scale is still open
-/// with JD), kMaxSignal off, exactly as before. The count lives in component memory then (see cTimerBuffer).
+/// TimerBuffer reload, in ticks: a full byte on (1..255, never scaled by 4), kMaxSignal off, exactly as before. The
+/// count lives in component memory then (see cTimerBuffer). Its OUTPUT is a level: lkTimerOutLevel(count) = count x4
+/// saturating, the same x4 SGNL v4 applies to a v3 save's saved output byte, so a loaded timer's first tick emits
+/// exactly what the file held (no transient). Off: the count itself.
+inline int lkTimerOutLevel(int count) {
+  if constexpr (kSignalU8) return int(lkStrengthV3ToV4(lkClampU8I32(int32_t(count))));
+  else return count;
+}
 inline constexpr int kReloadMax = kSignalU8 ? 255 : kMaxSignal;
 
 /// Dialor, Latchor, Catchor and Fusor set-points stay 0..64 positions in CellState in both builds. On, position p drives
@@ -75,6 +81,32 @@ inline ComponentStep lkLevelStep(ComponentStep s, int level) {
     (void)level;
   }
   return s;
+}
+
+/// Colour lamp (8-bit Trace, on): the lamp keeps the real level 0..255 in its own CellState, so the 1-tick lamp delay
+/// line, the remesh test and the saves carry it with no extra plane byte. Bits 0-6 hold the shade (signalPaletteIndex,
+/// which the renderer reads, purple look unchanged); aux holds the offset of the level above that shade's lowest level
+/// (0..4), so lkLampLevel(lkLampState(l)) == l for every l in 0..255. Off: the plain 0..64 value, as before.
+inline int lkLampBase(int shade) { return shade <= 0 ? 0 : shade == 1 ? 1 : 4 * shade - 2; }
+inline litholattice::CellState lkLampState(int v) {
+  if constexpr (kSignalU8) {
+    const int l = int(lkClampU8I32(int32_t(v)));
+    const int s = litholattice::signalPaletteIndex(l);
+    return litholattice::makeState(s, 0, l - lkLampBase(s), l > 0);
+  } else {
+    return litholattice::makeState(v, 0, 0, v > 0);
+  }
+}
+inline int lkLampLevel(litholattice::CellState s) {
+  if constexpr (kSignalU8) return std::min(255, lkLampBase(litholattice::stValue(s)) + litholattice::stAux(s));
+  else return litholattice::stValue(s);
+}
+
+/// Tone block pitch step (8-bit Trace, on): the full 0..255 level maps onto the 64 semitone steps through the shared
+/// palette mapping (0 silent, 1..5 the lowest note, 254..255 the highest). Off: the strength is the step.
+inline int lkTonePitch(int level) {
+  if constexpr (kSignalU8) return litholattice::signalPaletteIndex(level);
+  else return level;
 }
 
 }  // namespace lithokraft

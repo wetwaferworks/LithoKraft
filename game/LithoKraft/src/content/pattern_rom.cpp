@@ -1,6 +1,7 @@
 // Pattern ROM screen player: see pattern_rom.h. Playtest 2026-10-16 (JD), frames by CloudAtlas.
 #include "lithokraft/content/pattern_rom.h"
 #include "lithokraft/content/blocks.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkLampState
 #include "litholattice/world/block.h"
 #include <cstdio>
 #include <cstdlib>
@@ -41,7 +42,7 @@ int writeFrame(ChunkMap& w, const PatternRomScreen& s, int f, int prev, Fn&& dir
       const size_t p = size_t(r * s.rom.w + i);
       if (old && (*old)[p] == cur[p]) continue;
       const int v = cur[p];
-      const CellState ns = makeState(v, 0, 0, v > 0);
+      const CellState ns = lkLampState(lkSetPointLevel(v));  // ROM value 0..64; on: x4 level, same look (0..64 -> shade v)
       const int yTop = s.y0 + s.rom.h * s.scale - 1 - r * s.scale;  // row 0 is the top
       for (int dy = 0; dy < s.scale; ++dy)
         for (int dx = 0; dx < s.scale; ++dx) {

@@ -15,14 +15,14 @@ class cToneBlock final : public cCompBehavior {
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory&) const override {
     const int f = stFacing(st), v = in.back(f);
     ComponentStep step = lkLevelStep({0, 0, makeState(v, f, 0, v > 0)}, v);  // 8-bit Trace: pitch = palette shade 0..64
-    if (stValue(step.state) != stValue(st)) step.sound = SoundCue::Tone;
+    if (stValue(step.state) != stValue(st)) step.sound = SoundCue::Tone;  // on: the shade IS the pitch step (lkTonePitch)
     return step;
   }
   int emitToward(int, CellState, const ComponentMemory&) const override { return 0; }
   std::string describe(const BlockDef& d, CellState s) const override {
-    const int v = stValue(s);
+    const int v = shownLevel(s);  // 8-bit Trace: the real 0..255 input level
     if (!v) return std::format("{} | silent | facing {}", d.name, facingName(stFacing(s)));
-    const int note = noteForStrength(v);
+    const int note = noteForStrength(lkTonePitch(v));
     return std::format("{} | s={} -> {} ({:.1f} Hz) | facing {}", d.name, v, noteName(note), noteFrequency(note),
                        facingName(stFacing(s)));
   }

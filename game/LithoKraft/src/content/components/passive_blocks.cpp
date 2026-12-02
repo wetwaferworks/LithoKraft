@@ -2,6 +2,7 @@
 #include <format>
 #include "components.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkLampLevel
 
 namespace lithokraft::components {
 namespace {
@@ -26,9 +27,9 @@ class cOnOff final : public cBlockBehavior {
 class cColorLamp final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
-    const int v = stValue(s);
+    const int v = lkLampLevel(s);  // 8-bit Trace: the real 0..255 level; off: the 0..64 value
     if (!v) return std::format("{} | tier {} | off", d.name, d.tier);
-    return std::format("{} | tier {} (wrap) | strength {} -> colour {}", d.name, d.tier, v, colorLampIndex(v, d.tier));
+    return std::format("{} | tier {} (wrap) | strength {} -> colour {}", d.name, d.tier, v, colorLampIndex(stValue(s), d.tier));
   }
 };
 

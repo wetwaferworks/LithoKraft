@@ -8,6 +8,7 @@
 #include "litholattice/render/material_payload.h"
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/signal_plane.h"  // 2026-12-02: lkStrengthV3ToV4 (SGNL v4)
+#include "lithokraft/content/signal_v4_bytes.h"  // 2026-12-02 (stage 5): the v3 -> v4 byte migration
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -53,24 +54,7 @@ std::optional<storage::Bytes> cWorldSave::migrateSignalV2ToV3(const storage::Byt
 }
 
 std::optional<storage::Bytes> cWorldSave::migrateSignalV3ToV4(const storage::Bytes& v3) {
-  // v3 entry: u64 key, 10x u8 (out, out2, pulse, prevIn, prevSide, prevClk, history, timer, channel, beacon),
-  // u16 historyHi, u16 n, 2*n key bytes. v4 inserts u8 scale (=1) after historyHi.
-  storage::ByteReader r(v3.data(), v3.size());
-  storage::ByteWriter w;
-  while (r.ok() && !r.done()) {
-    w.u64(r.u64());
-    w.u8(lkStrengthV3ToV4(r.u8()));  // out
-    w.u8(lkStrengthV3ToV4(r.u8()));  // out2
-    for (int i = 0; i < 8; ++i) w.u8(r.u8());
-    w.u16(r.u16());  // historyHi
-    w.u8(1);         // scale: role fields still in the old 0..64 scale
-    const uint16_t n = r.u16();
-    w.u16(n);
-    for (uint16_t i = 0; i < n; ++i) { w.u8(r.u8()); w.u8(r.u8()); }
-    if (!r.ok()) return std::nullopt;
-  }
-  if (!r.ok()) return std::nullopt;
-  return w.out;
+  return lkMigrateSignalBytesV3ToV4(v3);  // header-only (signal_v4_bytes.h) so a standalone test runs the same code
 }
 
 storage::PayloadType cWorldSave::signalPlanePayload() {

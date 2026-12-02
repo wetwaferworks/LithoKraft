@@ -1410,13 +1410,8 @@ template <class NA> static inline bool netChanged(const NA& a, size_t i) {
   if constexpr (kSignalU8) return *a.st[i] != a.old[i] || *a.sg[i] != a.oldSg[i];
   else return *a.st[i] != a.old[i];
 }
-// Colour-lamp shade byte. Lamps feed nothing back; the renderer still reads a 0..64 shade from the lamp's
-// CellState, so with the flag on a 0..255 level is mapped back onto that scale (any lit level stays >= 1)
-// until the mesher reads the plane. Off: unchanged.
-static inline int lampShade(int v) {
-  if constexpr (kSignalU8) return litholattice::signalPaletteIndex(v);  // the one shared mapping (chunk.h)
-  else return v;
-}
+// Colour-lamp state: see lkLampState (signal_plane.h). The renderer reads the 0..64 shade from bits 0-6; with the
+// flag on the real 0..255 level rides in the same CellState (aux), so lamp, delay line and readout all agree.
 // 8-bit Trace (stage 3): a component's display level (ComponentStep::level, -1 = none) -> its plane byte.
 // Remeshes only on a change; the cell is a component, never a wire, so the flood never reads it.
 template <class DF> static inline void publishCompLevel(ChunkMap& w, int x, int y, int z, int level, const DF& dirty) {
@@ -3042,7 +3037,7 @@ void cSignalSim::hsLampsBatch(const std::vector<int64_t>& keys, ChunkMap& w, con
       }
     }
     if (fast) {
-      CellState ns = fast->color ? makeState(lampShade(v), 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
+      CellState ns = fast->color ? lkLampState(v) : CellState(v > 0 ? 1 : 0);
       // Cortana 2026-10-15 1900: a directional plain lamp (the Emitor) keeps its facing bits.
       // Plain non-directional lamps only ever hold 0/1, so their states are unchanged.
       if (!fast->color && (*fast->self & 0x0180) && reg.has(w.get(x, y, z), kDirectional))
@@ -3059,7 +3054,7 @@ void cSignalSim::hsLampsBatch(const std::vector<int64_t>& keys, ChunkMap& w, con
       return;
     }
     const bool color = reg.def(w.get(x, y, z)).role == SimRole::ColorLamp;
-    CellState ns = color ? makeState(lampShade(v), 0, 0, v > 0) : CellState(v > 0 ? 1 : 0);
+    CellState ns = color ? lkLampState(v) : CellState(v > 0 ? 1 : 0);
     if (!color && reg.has(w.get(x, y, z), kDirectional))  // Cortana 2026-10-15 1900: keep the Emitor's facing
       ns = CellState(ns | (w.getState(x, y, z) & 0x0180));
     const CellState cur = w.getState(x, y, z), shown = delayed(k, cur, ns);
