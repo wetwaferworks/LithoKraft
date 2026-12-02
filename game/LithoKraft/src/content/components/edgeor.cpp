@@ -27,6 +27,6 @@ std::optional<CellState> cEdgeor::use(CellState st, ComponentMemory&) const {
 }
 std::string cEdgeor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"Rising", "Falling", "Both"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], stValue(s), facingName(stFacing(s)));
+  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

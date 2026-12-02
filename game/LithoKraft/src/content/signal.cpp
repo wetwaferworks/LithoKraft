@@ -126,8 +126,25 @@ bool cSignalSim::importState(const std::vector<uint8_t>& b) {
       if (e.scale == 1) lkMigrateMemoryV3ToV4(it->second.behavior, e.mem);  // SGNL v3 -> v4, by role
       it->second.mem = std::move(e.mem);
     }
+#if LK_SIGNAL_U8
+  levelResync_ = true;
+#endif
   return true;
 }
+
+#if LK_SIGNAL_U8
+void cSignalSim::resyncMemorLevels(ChunkMap& w) {
+  levelResync_ = false;
+  const cCompBehavior* memor = cBehaviorCatalog::get().component(kMemor);
+  for (const auto& [k, c] : comps_) {
+    if (c.behavior != memor) continue;
+    int x, y, z; unpackPos(k, x, y, z);
+    // Same rule as cMemor::tick: history is the level; 0 with a value set is a pre-v4 cell (x4).
+    const int level = c.mem.history ? int(c.mem.history) : int(lkStrengthV3ToV4(uint8_t(stValue(w.getState(x, y, z)))));
+    if (int(w.getSignal(x, y, z)) != level) w.setSignal(x, y, z, lkClampU8I32(int32_t(level)));
+  }
+}
+#endif
 
 namespace {
 // Index every signal cell of ONE column (shared by scan() and scanColumn()).
@@ -986,6 +1003,9 @@ void cSignalSim::hsBeginCycle(ChunkMap& w, int pcx, int pcz, int radius) {
   const auto b0 = std::chrono::steady_clock::now();
   if (epOn()) { g_ep = EditProf{}; g_ep.t0 = int64_t(epMs() * 1000.0); g_ep.fp = fullPass_; }
   ++tickNo_;
+#if LK_SIGNAL_U8
+  if (levelResync_) resyncMemorLevels(w);
+#endif
   // NOTE: radio_/jammers_ flips are NOT here any more Ã¢â‚¬â€ they are hsCommit()
   // at cycle end, in both modes (D12; see signal.h).
   hsReason_ = (fullPass_ ? 4u : 0u) | (netsValid_ ? 0u : 8u);  // LL_TICK_PROFILE spike reason (measure only)

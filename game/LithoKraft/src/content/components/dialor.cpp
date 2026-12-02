@@ -44,7 +44,7 @@ std::string cDialor::describe(const BlockDef& d, CellState s) const {
     return std::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
   if (dial == 0) return std::format("{} | dial 0 | no signal | facing {}", d.name, facingName(stFacing(s)));
   if (stOn(s))
-    return std::format("{} | dial {} | out {} | facing {}", d.name, dial, dial, facingName(stFacing(s)));
+    return std::format("{} | dial {} | out {} | facing {}", d.name, dial, lkSetPointLevel(dial), facingName(stFacing(s)));
   return std::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

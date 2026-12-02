@@ -12,6 +12,6 @@ ComponentStep cDividor::tick(const ComponentInputs& in, CellState st, ComponentM
   return lkLevelStep({out, 0, makeState(out, f, 0, out > 0)}, out);
 }
 std::string cDividor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | out {} (back / 2, rounded down) | facing {}", d.name, stValue(s), facingName(stFacing(s)));
+  return std::format("{} | out {} (back / 2, rounded down) | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

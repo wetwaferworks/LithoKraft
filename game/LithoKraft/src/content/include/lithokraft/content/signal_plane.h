@@ -43,12 +43,11 @@ inline void lkSetWireStrength(ChunkMap& w, int x, int y, int z, int s) {
 /// out / out2 are scaled by the byte migration (cWorldSave::migrateSignalV3ToV4) for every component.
 void lkMigrateMemoryV3ToV4(const cCompBehavior* b, ComponentMemory& m);
 
-/// Largest count, cycle position or setting a component keeps in CellState bits 0-6 (TimerBuffer count and
-/// reload, Catchor match, Fusor threshold). On: 127, the 7-bit field, in the value's own units (never
-/// scaled). Off: kMaxSignal, exactly as before.
-inline constexpr int kStateValueMax = kSignalU8 ? 127 : kMaxSignal;
+/// TimerBuffer reload, in ticks: a full byte on (1..255, never scaled by 4: whether ticks scale is still open
+/// with JD), kMaxSignal off, exactly as before. The count lives in component memory then (see cTimerBuffer).
+inline constexpr int kReloadMax = kSignalU8 ? 255 : kMaxSignal;
 
-/// Dialor and Latchor set-points stay 0..64 positions in CellState in both builds. On, position p drives
+/// Dialor, Latchor, Catchor and Fusor set-points stay 0..64 positions in CellState in both builds. On, position p drives
 /// the level lkSetPointLevel(p) = p x 4 saturating (64 -> 255), the scale SGNL v4 gives old saves.
 inline constexpr int kSetPointMax = kSignalU8 ? 64 : kMaxSignal;
 inline int lkSetPointLevel(int p) {

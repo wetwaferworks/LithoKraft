@@ -38,7 +38,8 @@ std::optional<CellState> cLatchor::useAlt(CellState st, ComponentMemory& /*m*/) 
   return encodeLatchor(configured(st) % kSetPointMax + 1, stFacing(st), stOn(st));
 }
 std::string cLatchor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | {} | value {} | facing {} | sneak+use: set value", d.name, stOn(s) ? "ON" : "off", configured(s), facingName(stFacing(s)));
+  return std::format("{} | {} | value {} | facing {} | sneak+use: set value", d.name, stOn(s) ? "ON" : "off",
+                     kSignalU8 ? std::format("{} (level {})", configured(s), lkSetPointLevel(configured(s))) : std::format("{}", configured(s)), facingName(stFacing(s)));
 }
 
 }  // namespace lithokraft::components

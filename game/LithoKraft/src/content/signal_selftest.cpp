@@ -22,6 +22,7 @@
 #include "signal_u8_selftest.h"  // 2026-12-02: 8-bit Trace (LK_SIGNAL_U8) harness, Mr Data
 #include "signal_sat_u8_selftest.h"  // 2026-12-02: saturating uint8 helpers, exhaustive tests (Master Chief)
 #include "signal_plane_selftest.h"  // 2026-12-02: uint8 signal plane, x4 conversion, role migration, Pulsor relay flag
+#include "memor_plane_selftest.h"  // 2026-12-02: Memor memory copy vs plane copy
 #include "litho_parity_selftest.h"  // 2026-12-02: compiled (LithoIR) path vs interpreter, same world
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
@@ -1631,7 +1632,7 @@ int runSignalSelfTest() {
         const int m0 = stValue(ww.getState(px0 + 3, yb + 1, zw + 1));
         ws.use(ww, px0 + 3, yb + 1, zw + 1, [](int, int, int) {}, true);
         const CellState s1 = ww.getState(px0 + 3, yb + 1, zw + 1);
-        check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kStateValueMax + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
+        check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kSetPointMax + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
       }
     }
   }
@@ -3610,7 +3611,10 @@ int runSignalSelfTest() {
         auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ull; };
         for (int x = 0; x < 16; ++x)
           for (int z = 0; z < 16; ++z)
-            for (int y = 7; y <= 10; ++y) { mix(uint64_t(w.get(x, y, z))); mix(uint64_t(w.getState(x, y, z))); }
+            for (int y = 7; y <= 10; ++y) {
+              mix(uint64_t(w.get(x, y, z))); mix(uint64_t(w.getState(x, y, z)));
+              if constexpr (kSignalU8) mix(uint64_t(w.getSignal(x, y, z)));  // 8-bit Trace plane
+            }
         return h;
       };
       auto runWorkers = [&](int workers) {
@@ -4703,6 +4707,7 @@ int runSignalSelfTest() {
             for (int y = 7; y <= 8; ++y) {
               mix(uint64_t(w.get(x, y, z)));
               mix(uint64_t(w.getState(x, y, z)));
+              if constexpr (kSignalU8) mix(uint64_t(w.getSignal(x, y, z)));  // 8-bit Trace plane
             }
         if (const ComponentMemory* m = s.debugMem(2, 8, 2)) mix((uint64_t(m->out) << 8) | m->prevIn);
         if (const ComponentMemory* m = s.debugMem(5, 8, 2)) mix((uint64_t(m->out) << 8) | m->prevIn);
@@ -4755,6 +4760,7 @@ int runSignalSelfTest() {
   fails += runSignalU8SelfTest();  // 2026-12-02: 8-bit Trace harness (signal_u8_selftest.h)
   fails += runSatU8SelfTest();  // 2026-12-02: signal_sat_u8.h exhaustive saturation tests (signal_sat_u8_selftest.h)
   fails += runSignalPlaneSelfTest();  // 2026-12-02: plane / conversion / role migration / Pulsor flag (signal_plane_selftest.h)
+  fails += runMemorPlaneSelfTest();  // 2026-12-02: Memor copies agree after a settle and an import (memor_plane_selftest.h)
   fails += runLithoParitySelfTest();  // 2026-12-02: LithoIR vs interpreter parity (skips while the flag-on chip path is off)
   return fails;
 }

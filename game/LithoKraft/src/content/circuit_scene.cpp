@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "lithokraft/content/blocks.h"
+#include "lithokraft/content/signal_plane.h"  // kSetPointMax
 #include "lithokraft/content/repeator.h"
 #include "lithokraft/content/randor_rng.h"  // alu32 fixed seed
 
@@ -549,7 +550,7 @@ FramebufferLayout buildWireTorture(ChunkMap& w, int X, int Y, int Z) {
   for (int i = 4; i <= 8; i += 2) {
     const int x = X + i;
     for (int z = Z + 24; z <= Z + 26; ++z) put(x, Y, z, kWaferSilicon);
-    put(x, Y + 1, Z + 24, kCatchor, makeState(kMaxSignal - (i - 1), S, 0));
+    put(x, Y + 1, Z + 24, kCatchor, makeState(kSetPointMax - (i - 1), S, 0));
     put(x, Y + 1, Z + 25, kRedirector, makeState(0, S));  // fed by the Catchor (colourless): unsplit
     put(x, Y + 1, Z + 26, kColorLamp64);
   }

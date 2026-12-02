@@ -74,7 +74,7 @@ class cRepeator final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     return std::format("{} | delay {} ticks (setting {}/{}) | out {} | facing {}", d.name, repeator::delayTicks(s), repeator::delayIndex(s) + 1,
-                       repeator::kSettings, stValue(s), facingName(stFacing(s)));
+                       repeator::kSettings, shownLevel(s), facingName(stFacing(s)));
   }
 
  private:
@@ -92,7 +92,7 @@ class cRepeator final : public cCompBehavior {
 
 /// Readout shared by components whose value is their output strength.
 std::string describeOutput(const BlockDef& d, CellState s) {
-  return std::format("{} | out {} | facing {}", d.name, stValue(s), facingName(stFacing(s)));
+  return std::format("{} | out {} | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
 }
 
 /// Back = input, left = LOW reference, right = HIGH reference; output = input when it passes.
@@ -142,9 +142,9 @@ class cThresholdor final : public cCompBehavior {
   std::string describe(const BlockDef& d, CellState s) const override {
     if (subtract(s))
       return std::format("{} | mode subtract{} | out {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
-                         stValue(s), facingName(stFacing(s)));
+                         shownLevel(s), facingName(stFacing(s)));
     return std::format("{} | mode compare{} | in {} | {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
-                       stValue(s), stOn(s) ? "passing" : "blocked", facingName(stFacing(s)));
+                       shownLevel(s), stOn(s) ? "passing" : "blocked", facingName(stFacing(s)));
   }
 };
 
@@ -168,11 +168,19 @@ class cTimerBuffer final : public cCompBehavior {
   static constexpr int kSteps[4] = {1, 2, 4, 8};
   static bool once(CellState s) { return (stAux(s) & 1) != 0; }
   static int stepIndex(CellState s) { return (stAux(s) >> 1) & 3; }
-  static int reload(const ComponentMemory& m) { return m.timer == 0 ? kDefaultReload : std::min<int>(m.timer, kStateValueMax); }
+  static int reload(const ComponentMemory& m) { return m.timer == 0 ? kDefaultReload : std::min<int>(m.timer, kReloadMax); }
+  // 8-bit Trace (on): the reload can reach 255, which does not fit bits 0-6, so the count lives in memory
+  // (prevSide, unused by this class) and the state keeps the count's palette shade. A cell with an empty
+  // memory byte but a shade is pre-v4: its old state value IS the count (ticks, never scaled). Every flag-on
+  // tick stores the memory byte, and shade 0 <=> count 0, so the rule is unambiguous. Off: the value bits.
+  static int countOf(CellState s, const ComponentMemory& m) {
+    if constexpr (kSignalU8) return m.prevSide ? int(m.prevSide) : int(stValue(s));
+    else { (void)m; return int(stValue(s)); }
+  }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
     const int f = stFacing(st), aux = stAux(st), step = kSteps[stepIndex(st)], r = reload(m);
     const bool powered = in.back(f) > 0 || in.top > 0;
-    int count = stValue(st);
+    int count = countOf(st, m);
     if (powered) { count = r; m.history = 0; }  // held at the reload value; counting starts on release
     else if (count > 0 || !once(st)) {
       if (++m.history >= step) {
@@ -182,23 +190,25 @@ class cTimerBuffer final : public cCompBehavior {
     }
     m.prevIn = powered;
     const int out = std::min(count, kMaxSignal);
-    return {out, 0, makeState(out, f, aux, out > 0)};
+    if constexpr (kSignalU8) m.prevSide = uint8_t(count);
+    return lkLevelStep({out, 0, makeState(out, f, aux, out > 0)}, out);
   }
-  bool quiescent(CellState s, const ComponentMemory& m) const override { return once(s) && stValue(s) == 0 && !m.prevIn; }
-  int readLevel(CellState s, const ComponentMemory&) const override { return stValue(s); }
+  bool quiescent(CellState s, const ComponentMemory& m) const override { return once(s) && countOf(s, m) == 0 && !m.prevIn; }
+  int readLevel(CellState s, const ComponentMemory& m) const override { return countOf(s, m); }
   std::optional<CellState> use(CellState st, ComponentMemory&) const override {
     int idx = stepIndex(st) + 1, aux = stAux(st) & 1;
     if (idx == 4) { idx = 0; aux ^= 1; }
     return makeState(stValue(st), stFacing(st), aux | (idx << 1), stOn(st));
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory& m) const override {
-    const int r = reload(m) % kStateValueMax + 1;
+    const int r = reload(m) % kReloadMax + 1;
     m.timer = uint8_t(r); m.history = 0;
+    if constexpr (kSignalU8) { m.prevSide = uint8_t(r); return makeState(litholattice::signalPaletteIndex(r), stFacing(st), stAux(st), true); }
     return makeState(r, stFacing(st), stAux(st), true);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     return std::format("{} | {} | count {} | step {} ticks | facing {}", d.name, once(s) ? "once (repower to restart)" : "loop",
-                       stValue(s), kSteps[stepIndex(s)], facingName(stFacing(s)));
+                       shownLevel(s), kSteps[stepIndex(s)], facingName(stFacing(s)));
   }
 };
 
@@ -281,7 +291,7 @@ class cRedirector final : public cCompBehavior {
   std::string describe(const BlockDef& d, CellState s) const override {
     if (!split(s)) return describeOutput(d, s);
     return std::format("{} | split | red Trace -> {} | blue Trace -> {} | out {} (colourless)", d.name, (s & kRedOff) ? "off" : facingName(stFacing(s)),
-                       (s & kBlueOff) ? "off" : facingName(blueFront(s)), stValue(s));
+                       (s & kBlueOff) ? "off" : facingName(blueFront(s)), shownLevel(s));
   }
 };
 
@@ -351,9 +361,9 @@ class cMemor final : public cCompBehavior {
     return lkLevelStep({stored, 0, makeState(stored, f, 0, stored > 0)}, stored);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    const int v = stValue(s);
+    const int v = shownLevel(s);
     if (!v) return std::format("{} | empty | facing {}", d.name, facingName(stFacing(s)));
-    return std::format("{} | stored {} ('{}') | facing {}", d.name, v, sixbitChar(v - 1), facingName(stFacing(s)));
+    return std::format("{} | stored {} ('{}') | facing {}", d.name, v, v <= 64 ? sixbitChar(v - 1) : '?', facingName(stFacing(s)));
   }
 };
 
@@ -371,6 +381,13 @@ class cCatchor final : public cCompBehavior {
  public:
   int delayTicks(CellState, int64_t, uint64_t) const override { return 1; }  // 2026-11-04 (JD t4304u)
   static bool wired(CellState s) { return (stAux(s) & 3) != 3; }
+  // 8-bit Trace: the match is a 0..64 setting in the state (as in every old save) and the level it catches is
+  // setting x4 saturating (64 -> 255), like Dialor and Latchor. Off: the setting IS the level, as before.
+  static int setting(CellState s) {
+    if constexpr (kSignalU8) return std::min<int>(stValue(s), kSetPointMax);
+    else return stValue(s);
+  }
+  static int matchLevel(CellState s) { return lkSetPointLevel(setting(s)); }
   // Same inputs and nothing fired last tick: prevIn already equals the match result, out stays 0.
   bool quiescent(CellState s, const ComponentMemory& m) const override { return m.out == 0 && !stOn(s); }
   static int outDir(CellState s) {
@@ -379,7 +396,7 @@ class cCatchor final : public cCompBehavior {
   }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
     int f = stFacing(st), aux = stAux(st);
-    const int match = stValue(st);
+    const int match = setting(st), level = lkSetPointLevel(match);
     // 2026-11-07 (JD ruling): NO binding here. The tick-time auto-bind is
     // retired: an unwired Catchor binds exactly once, at placement, in
     // cSignalSim::applyPlacementBinds. Power/unpower can never bind or
@@ -390,18 +407,18 @@ class cCatchor final : public cCompBehavior {
       // 2026-11-01 (JD, PlayK): a Repeator whose front faces the input side feeds it directly (any colour).
       if (in.ch[inDir] == ((aux & 4) ? 2 : 1) || ((in.repSides >> inDir) & 1)) v = std::min(in.side[inDir], kMaxSignal);  // SW-H2 clamp
     }
-    const bool hit = match > 0 && v == match;
+    const bool hit = match > 0 && v == level;
     const bool fire = hit && !m.prevIn;
     m.prevIn = hit;
-    const int out = fire ? match : 0;  // the caught value
-    return {out, 0, makeState(match, f, aux, fire)};
+    const int out = fire ? level : 0;  // the caught value
+    return lkPublishLevel({out, 0, makeState(match, f, aux, fire)}, out);
   }
   int emitToward(int dir, CellState st, const ComponentMemory& m) const override {
     return wired(st) && dir == outDir(st) ? m.out : 0;
   }
   /// 2026-10-25 (JD roadmap 7): readable by a Thresholdor in read mode: the caught (match) value
   /// for as long as its input holds the match (steady, not the one-tick pulse), else 0.
-  int readLevel(CellState st, const ComponentMemory& m) const override { return wired(st) && m.prevIn ? stValue(st) : 0; }
+  int readLevel(CellState st, const ComponentMemory& m) const override { return wired(st) && m.prevIn ? matchLevel(st) : 0; }
   std::optional<CellState> use(CellState st, ComponentMemory& /*m*/) const override {
     // 2026-10-24 (JD 6:40 PM): RMB always cycles the output left -> right -> centre; an unwired
     // Catchor takes the centre output (bound to the colour bit it has).
@@ -410,12 +427,14 @@ class cCatchor final : public cCompBehavior {
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory& /*m*/) const override {
     // 2026-10-24 (JD 6:40 PM): sneak / Alt + RMB steps the match number (1..64, wraps), wired or not.
-    return makeState(stValue(st) % kStateValueMax + 1, stFacing(st), stAux(st), false);
+    return makeState(setting(st) % kSetPointMax + 1, stFacing(st), stAux(st), false);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    if (!wired(s)) return std::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, stValue(s));
+    // 8-bit Trace: the setting 0..64 and the level it catches (setting x4); off, the two are the same number.
+    const std::string catches = kSignalU8 ? std::format("{} (level {})", setting(s), matchLevel(s)) : std::format("{}", setting(s));
+    if (!wired(s)) return std::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, catches);
     static constexpr const char* kOut[3] = {"centre", "left", "right"};
-    return std::format("{} | catches {} on {} | in from {} | out {} ({})", d.name, stValue(s), (stAux(s) & 4) ? "blue" : "red",
+    return std::format("{} | catches {} on {} | in from {} | out {} ({})", d.name, catches, (stAux(s) & 4) ? "blue" : "red",
                        facingName((stFacing(s) + 2) & 3), kOut[stAux(s) & 3], facingName(outDir(s)));
   }
 };
@@ -579,11 +598,18 @@ class cPortor final : public cCompBehavior {
 class cFusor final : public cCompBehavior {
  public:
   int delayTicks(CellState, int64_t, uint64_t) const override { return 2; }  // 2026-11-04 (JD t4304u)  // Breakor
+  // 8-bit Trace: the threshold is a 0..64 setting in the state (as in every old save), tripping at setting x4
+  // saturating (64 -> 255); 0 = the maximum, as before. Off: the setting is the threshold itself.
+  static int setting(CellState s) {
+    if constexpr (kSignalU8) return std::min<int>(stValue(s), kSetPointMax);
+    else return stValue(s);
+  }
+  static int thresholdLevel(CellState s) { return setting(s) > 0 ? lkSetPointLevel(setting(s)) : int(kMaxSignal); }
   bool quiescent(CellState s, const ComponentMemory& m) const override {
     return (stAux(s) & 1) != 0 && !m.prevSide;  // tripped = quiescent, unless a reset Repeator is on (edge tracking)
   }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int threshold = stValue(st) > 0 ? stValue(st) : kMaxSignal;  // 2026-12-02: was 64
+    const int threshold = thresholdLevel(st);  // 2026-12-02: was 64
     bool tripped = (stAux(st) & 1) != 0;
     // 2026-10-31 (JD auto-reset): input comes from the BACK only (any colour); the left / right sides
     // are reset-only. A Repeator feeding a side resets a tripped fuse on its rising edge (off -> on),
@@ -608,12 +634,12 @@ class cFusor final : public cCompBehavior {
   }
   std::optional<CellState> useAlt(CellState st, ComponentMemory&) const override {
     // Set threshold (1-64, wraps)
-    return makeState(stValue(st) % kStateValueMax + 1, stFacing(st), stAux(st), false);  // 2026-12-02: was % 64
+    return makeState(setting(st) % kSetPointMax + 1, stFacing(st), stAux(st), false);  // 2026-12-02: was % 64
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const bool tripped = (stAux(s) & 1) != 0;
     return std::format("{} | trips at {} | {} | use: reset, sneak+use: set threshold",
-                       d.name, stValue(s) > 0 ? stValue(s) : kMaxSignal,
+                       d.name, thresholdLevel(s),
                        tripped ? "TRIPPED" : "ok");
   }
 };

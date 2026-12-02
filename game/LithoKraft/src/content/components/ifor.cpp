@@ -41,6 +41,6 @@ std::optional<CellState> cIfOr::use(CellState st, ComponentMemory&) const {
 
 std::string cIfOr::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[6] = {"==", "!=", ">", ">=", "<", "<="};
-  return std::format("{} | static {} | out {} | facing {}", d.name, kNames[staticOp(s)], stValue(s), facingName(stFacing(s)));
+  return std::format("{} | static {} | out {} | facing {}", d.name, kNames[staticOp(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

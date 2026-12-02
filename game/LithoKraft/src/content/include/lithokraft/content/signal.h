@@ -354,6 +354,11 @@ class cSignalSim {
   // sim keeps writing v3, byte-for-byte as before.
   static constexpr uint16_t kStateVersion = kSignalU8 ? 4 : 3;
   std::map<uint64_t, std::vector<uint8_t>> exportState() const;
+#if LK_SIGNAL_U8
+  /// 8-bit Trace: Memor keeps its stored level in component memory (the copy the sim uses) and publishes a
+  /// copy to its plane byte. Re-derive the plane copy from memory for every Memor (after a load / import).
+  void resyncMemorLevels(ChunkMap& w);
+#endif
   bool importState(const std::vector<uint8_t>& bytes);  ///< false on a malformed blob (nothing applied)
 
   /// Moves the sound events produced since the last call into `out` (appends).
@@ -557,6 +562,9 @@ private:
   // expiring afterglows) are updated. Nothing changed: nothing runs. Layout edits, area moves and
   // outside writes force one full pass (and a network rebuild).
   bool fullPass_ = true, netsValid_ = false;
+#if LK_SIGNAL_U8
+  bool levelResync_ = false;  // set by importState: the next cycle re-derives Memor plane copies from memory
+#endif
   std::unordered_map<int64_t, int32_t> wireNet_;          // wire -> network id
   std::vector<std::vector<int64_t>> nets_, netLamps_;     // per network: wires, adjacent lamps
   std::vector<uint32_t> netMarkedBits_;  ///< 1 bit per network (Step 2: bit-packed, was vector<uint8_t>)

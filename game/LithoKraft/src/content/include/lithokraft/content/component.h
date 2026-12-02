@@ -20,8 +20,27 @@
 #include "lithokraft/content/blocks.h"
 #include "litholattice/sim/tick_rate.h"
 #include "lithokraft/content/behavior_traits.h"
+#include "lithokraft/content/signal_range.h"  // kSignalU8
 
 namespace lithokraft {
+
+/// 8-bit Trace readouts: describe() sees only a CellState, whose bits 0-6 hold a 0..64 shade when the flag is
+/// on. The caller that knows the cell's plane level opens a ReadoutLevel scope around describe(), and the
+/// "out N" style readouts call shownLevel(). No scope (or the flag off): the state's value bits, as before.
+namespace readout {
+inline thread_local int g_level = -1;  // -1 = no plane level known
+struct ReadoutLevel {
+  int prev;
+  explicit ReadoutLevel(int level) : prev(g_level) { g_level = level; }
+  ~ReadoutLevel() { g_level = prev; }
+  ReadoutLevel(const ReadoutLevel&) = delete;
+  ReadoutLevel& operator=(const ReadoutLevel&) = delete;
+};
+}  // namespace readout
+inline int shownLevel(CellState s) {
+  if constexpr (kSignalU8) { if (readout::g_level >= 0) return readout::g_level; }
+  return stValue(s);
+}
 
 /// Per-cell runtime memory the sim keeps for each placed component.
 struct ComponentMemory {
@@ -170,6 +189,11 @@ class cBehaviorCatalog {
   const cBlockBehavior* byName(std::string_view name) const;
   /// HUD readout of a cell: the block's behaviour describes its state.
   std::string describe(BlockId b, CellState state) const { return behavior(b).describe(blockRegistry().def(b), state); }
+  /// Same, with the cell's 8-bit plane level (flag on): "out N" readouts show the real 0..255 level.
+  std::string describe(BlockId b, CellState state, int planeLevel) const {
+    readout::ReadoutLevel scope(planeLevel);
+    return describe(b, state);
+  }
   /// Colour a block def passes to components (via its behaviour class). Same path for Trace and LEDs.
   int colour(const BlockDef& def) const {
     if (const cBlockBehavior* b = byName(def.behavior)) return b->colour(def);

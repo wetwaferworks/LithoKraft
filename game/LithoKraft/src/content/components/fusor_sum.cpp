@@ -13,6 +13,6 @@ ComponentStep cFusorSum::tick(const ComponentInputs& in, CellState st, Component
   return lkLevelStep({out, 0, makeState(out, f, 0, out > 0)}, out);
 }
 std::string cFusorSum::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | out {} (back + left + right, max 64) | facing {}", d.name, stValue(s), facingName(stFacing(s)));
+  return std::format("{} | out {} (back + left + right, max 64) | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

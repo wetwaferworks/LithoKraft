@@ -20,6 +20,6 @@ std::optional<CellState> cRedirectorSelect::use(CellState st, ComponentMemory&) 
 std::optional<CellState> cRedirectorSelect::useAlt(CellState st, ComponentMemory& m) const { return use(st, m); }
 std::string cRedirectorSelect::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"back", "left", "right"};
-  return std::format("{} | input {} -> front | out {} | facing {}", d.name, kNames[selected(s)], stValue(s), facingName(stFacing(s)));
+  return std::format("{} | input {} -> front | out {} | facing {}", d.name, kNames[selected(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

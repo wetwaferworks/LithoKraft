@@ -57,6 +57,6 @@ ComponentStep cBitor::tick(const ComponentInputs& in, CellState st, ComponentMem
 
 std::string cBitor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kOp[4] = {"AND", "OR", "XOR", "NOR"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kOp[bitorOpOf(s)], stValue(s), facingName(stFacing(s)));
+  return std::format("{} | {} | out {} | facing {}", d.name, kOp[bitorOpOf(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

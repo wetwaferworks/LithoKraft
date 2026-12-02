@@ -1957,7 +1957,10 @@ void Game::loadActive() {
         for (int sy = 0; sy < kSubChunks; ++sy) {
           const auto* sc = col->subs[size_t(sy)].get();
           if (!sc) { mixTo(hc, 0xA1A1A1A1ull); continue; }
-          for (int i = 0; i < kSubChunkVolume; ++i) { mixTo(hc, uint64_t(sc->blocks.at(size_t(i)))); mixTo(hc, uint64_t(sc->state[size_t(i)])); }
+          for (int i = 0; i < kSubChunkVolume; ++i) {
+            mixTo(hc, uint64_t(sc->blocks.at(size_t(i)))); mixTo(hc, uint64_t(sc->state[size_t(i)]));
+            if constexpr (kSignalU8) mixTo(hc, uint64_t(sc->signalAt(i & 15, i >> 8, (i >> 4) & 15)));  // 8-bit Trace: the plane is sim state (wire levels, component levels)
+          }
         }
         for (int r = 0; r < 4; ++r) if (d <= kR[r]) { mixTo(hr[r], hc); ++cnt[r]; }
       }
@@ -6070,7 +6073,9 @@ std::string Game::targetText() const {
   if (!st.hit) return "-";
   // Playtest 1 #3 (2026-10-26): one compact line, name id @x,y,z; the dense inspector line only
   // with LL_LOOK_VERBOSE=1. Falls back to the registry name when the catalog has no text.
-  std::string text = cBehaviorCatalog::get().describe(st.hitBlock, st.hitState);
+  // 8-bit Trace (flag on): readouts get the cell's plane level so "out N" shows the real 0..255 value.
+  std::string text = kSignalU8 ? cBehaviorCatalog::get().describe(st.hitBlock, st.hitState, int(st.hitSignal))
+                               : cBehaviorCatalog::get().describe(st.hitBlock, st.hitState);
   if (const size_t nl = text.find('\n'); nl != std::string::npos) text.resize(nl);
   if (text.find_first_not_of(" \t") == std::string::npos) text = std::string(blockRegistry().def(st.hitBlock).name);
   // 8-bit Trace (LK_SIGNAL_U8 on): the cell's full plane level; the behaviour text above shows the 0..64 shade.

@@ -78,6 +78,7 @@ uint64_t hashWorld(const ChunkMap& world, const cSignalSim& sig, uint64_t ticks)
       for (int i = 0; i < kSubChunkVolume; ++i) {
         h = cDeterministicScheduler::hashU64(sc->blocks.at(size_t(i)), h);
         h = cDeterministicScheduler::hashU64(uint64_t(sc->state[size_t(i)]), h);
+        if constexpr (lithokraft::kSignalU8) h = cDeterministicScheduler::hashU64(uint64_t(sc->signalAt(i & 15, i >> 8, (i >> 4) & 15)), h);  // 8-bit Trace plane
       }
     }
   }

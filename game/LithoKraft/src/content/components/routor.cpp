@@ -71,6 +71,6 @@ std::optional<CellState> cRoutor::useAlt(CellState st, ComponentMemory& m) const
 std::string cRoutor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"mode 1: back -> left, right -> front", "mode 2: back -> right, left -> front",
                                             "mode 3: back -> front, left <-> right"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], stValue(s), facingName(stFacing(s)));
+  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components
