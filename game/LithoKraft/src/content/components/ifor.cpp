@@ -1,44 +1,31 @@
 // If-Or (2026-12-02). See ifor.h.
 #include "ifor.h"
-#include <algorithm>
+#include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
-namespace {
-int clampStrength(int v) { return std::clamp(v, 0, kMaxSignal); }
-// Band table (index = RIGHT 0..64): 7 = use static op, else 0..5.
-constexpr uint8_t kBand[65] = {
-    7,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,              // 1-10 ==
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,           // 11-21 !=
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,           // 22-32 >
-    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,           // 33-43 >=
-    4, 4, 4, 4, 4, 4, 4, 4, 4, 4,              // 44-53 <
-    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5            // 54-64 <=
-};
-}  // namespace
 
 int iforOpFor(int right, int sop) {
-  const int r = clampStrength(right);
-  const int b = kBand[r];
+  const int b = int(kIforBand[size_t(satSignal(right))]);  // band table derived from kMaxSignal (pin_bands.h)
   const int s = sop % 6;
-  return b == 7 ? s : b;
+  const int useStatic = int(b == 7);
+  return useStatic * s + (1 - useStatic) * b;
 }
 
 int iforApply(int op, int back, int left) {
-  const int a = clampStrength(back), b = clampStrength(left);
+  const int a = satSignal(back), b = satSignal(left);
   const int eq = int(a == b);
   const int gt = int(a > b);
   const int lt = int(a < b);
   const int o = op % 6;
   const int t = (o == cIfOr::kEq) * eq + (o == cIfOr::kNe) * (1 - eq) + (o == cIfOr::kGt) * gt + (o == cIfOr::kGe) * (gt | eq) +
                 (o == cIfOr::kLt) * lt + (o == cIfOr::kLe) * (lt | eq);
-  return t ? kMaxSignal : 0;
+  return t * kMaxSignal;  // t is 0 or 1
 }
 
 ComponentStep cIfOr::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
   const int f = stFacing(st);
-  const int back = clampStrength(in.back(f)), left = clampStrength(in.left(f)), right = clampStrength(in.right(f));
+  const int back = satSignal(in.back(f)), left = satSignal(in.left(f)), right = satSignal(in.right(f));
   const int sop = staticOp(st);
   const int op = iforOpFor(right, sop);
   const int raw = iforApply(op, back, left);

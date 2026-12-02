@@ -1,15 +1,18 @@
 // PlayB (JD t4343u-t4349u): Routor. See routor.h.
 #include "routor.h"
+#include "pin_bands.h"
 #include <algorithm>
 #include <format>
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
 int routorViaMode(const ComponentInputs& in, int staticMode) {
-  // Upright Via directly beneath: 0 / none = static aux; 1-21 mode 1; 22-42 mode 2; 43-64 mode 3.
+  // Upright Via directly beneath: 0 / none = static aux; otherwise the const band table kRoutorViaBand
+  // (pin_bands.h, derived from kMaxSignal; at 64: 1-21 mode 1, 22-42 mode 2, 43-64 mode 3).
   // Side-lying Vias are not presented (gatherInputs). Does not write aux; does not clear the cooldown.
-  const int s = std::clamp(in.bottomVia, 0, kMaxSignal);
-  const int fromVia = (s >= 1) + (s >= 22) + (s >= 43) - 1;
-  return (!in.bottomViaValid || s == 0) ? staticMode : fromVia;
+  const int s = satSignal(in.bottomVia);
+  const int fromVia = int(kRoutorViaBand[size_t(s)]);
+  const int noVia = int(!in.bottomViaValid || s == 0);
+  return noVia * staticMode + (1 - noVia) * fromVia;
 }
 
 ComponentStep cRoutor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {

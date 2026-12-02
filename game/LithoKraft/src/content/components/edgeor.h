@@ -4,7 +4,7 @@
 #include <string>
 #include "components.h"
 namespace lithokraft::components {
-/// BACK = input; LEFT and RIGHT do nothing; FRONT emits a 1-tick pulse of strength 64.
+/// BACK = input; LEFT and RIGHT do nothing; FRONT emits a 1-tick pulse of strength kMaxSignal (64).
 /// Use cycles Rising (0 to >0), Falling (>0 to 0), Both. Mode in aux bits 0-1 (0 Rising, 1 Falling, 2 Both).
 /// prev_nonzero lives in ComponentMemory (prevIn bit 0). Delay matches Pulsor relay's own arm:
 /// the edge is armed this tick and published next tick (queuedOutput false; no shared queue on top).

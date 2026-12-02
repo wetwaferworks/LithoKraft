@@ -27,4 +27,6 @@ class cRoutor final : public cCompBehavior {
   std::optional<CellState> useAlt(CellState st, ComponentMemory& m) const override;
   std::string describe(const BlockDef& d, CellState s) const override;
 };
+/// Effective mode index 0..2 for the static aux mode and an upright Via beneath (band table kRoutorViaBand).
+int routorViaMode(const ComponentInputs& in, int staticMode);
 }  // namespace lithokraft::components

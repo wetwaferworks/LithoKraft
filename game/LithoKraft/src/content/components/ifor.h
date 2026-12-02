@@ -3,10 +3,11 @@
 #include <string>
 #include "components.h"
 namespace lithokraft::components {
-/// Evaluates BACK [op] LEFT and outputs 64 for true or 0 for false. Colourless (emitChannel 0):
+/// Evaluates BACK [op] LEFT and outputs kMaxSignal for true or 0 for false. Colourless (emitChannel 0):
 /// the output takes the colour of the net it drives. Timing is 1 tick (own delay line).
-/// RIGHT pin, banded style: 0 = static Use-selected operator; 1-10 ==; 11-21 !=; 22-32 >;
-/// 33-43 >=; 44-53 <; 54-64 <=. Use cycles the static operator (aux bits 0-2, 0..5).
+/// RIGHT pin, banded style: 0 = static Use-selected operator; 1..kMaxSignal is split into six bands by
+/// the const table kIforBand (pin_bands.h). At 64: 1-10 ==; 11-21 !=; 22-32 >; 33-43 >=; 44-53 <; 54-64 <=.
+/// Use cycles the static operator (aux bits 0-2, 0..5).
 /// These comparison bands are Cortana's If-Or table, not Bitor's AND/OR/XOR/NOR ranges.
 class cIfOr final : public cCompBehavior {
  public:
@@ -20,6 +21,6 @@ class cIfOr final : public cCompBehavior {
 };
 /// Op selected by the RIGHT pin strength and the static Use-selected operator (0..5).
 int iforOpFor(int right, int staticOp);
-/// Branchless compare: 64 if (back [op] left) else 0.
+/// Branchless compare: kMaxSignal if (back [op] left) else 0.
 int iforApply(int op, int back, int left);
 }  // namespace lithokraft::components

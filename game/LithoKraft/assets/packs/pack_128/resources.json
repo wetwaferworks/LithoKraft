@@ -1612,7 +1612,62 @@
     "tow_blue_trace_t_s61": "textures/blocks/trace_onwire/glvk/blue/flat/blue_trace_t_s61.png",
     "tow_blue_trace_t_s62": "textures/blocks/trace_onwire/glvk/blue/flat/blue_trace_t_s62.png",
     "tow_blue_trace_t_s63": "textures/blocks/trace_onwire/glvk/blue/flat/blue_trace_t_s63.png",
-    "tow_blue_trace_t_s64": "textures/blocks/trace_onwire/glvk/blue/flat/blue_trace_t_s64.png"
+    "tow_blue_trace_t_s64": "textures/blocks/trace_onwire/glvk/blue/flat/blue_trace_t_s64.png",
+    "countor_front_base": "textures/blocks/countor/countor_front_base.png",
+    "countor_front_tintmask": "textures/blocks/countor/countor_front_tintmask.png",
+    "countor_back_base": "textures/blocks/countor/countor_back_base.png",
+    "countor_back_step_tintmask": "textures/blocks/countor/countor_back_step_tintmask.png",
+    "countor_west_base": "textures/blocks/countor/countor_west_base.png",
+    "countor_west_reset_tintmask": "textures/blocks/countor/countor_west_reset_tintmask.png",
+    "countor_east_base": "textures/blocks/countor/countor_east_base.png",
+    "countor_east_ceiling_tintmask": "textures/blocks/countor/countor_east_ceiling_tintmask.png",
+    "countor_bottom_base": "textures/blocks/countor/countor_bottom_base.png",
+    "countor_bottom_tintmask": "textures/blocks/countor/countor_bottom_tintmask.png",
+    "countor_top_wrap_up_base": "textures/blocks/countor/countor_top_wrap_up_base.png",
+    "countor_top_wrap_up_tintmask": "textures/blocks/countor/countor_top_wrap_up_tintmask.png",
+    "countor_top_wrap_down_base": "textures/blocks/countor/countor_top_wrap_down_base.png",
+    "countor_top_wrap_down_tintmask": "textures/blocks/countor/countor_top_wrap_down_tintmask.png",
+    "countor_top_clamp_up_base": "textures/blocks/countor/countor_top_clamp_up_base.png",
+    "countor_top_clamp_up_tintmask": "textures/blocks/countor/countor_top_clamp_up_tintmask.png",
+    "countor_top_clamp_down_base": "textures/blocks/countor/countor_top_clamp_down_base.png",
+    "countor_top_clamp_down_tintmask": "textures/blocks/countor/countor_top_clamp_down_tintmask.png",
+    "countor_v2_readout_mask": "textures/masks/countor_readout_mask.png",
+    "edgeor_front_base": "textures/blocks/edgeor/edgeor_front_base.png",
+    "edgeor_front_tintmask": "textures/blocks/edgeor/edgeor_front_tintmask.png",
+    "edgeor_back_base": "textures/blocks/edgeor/edgeor_back_base.png",
+    "edgeor_back_input_tintmask": "textures/blocks/edgeor/edgeor_back_input_tintmask.png",
+    "edgeor_west_base": "textures/blocks/edgeor/edgeor_west_base.png",
+    "edgeor_west_tintmask": "textures/blocks/edgeor/edgeor_west_tintmask.png",
+    "edgeor_east_base": "textures/blocks/edgeor/edgeor_east_base.png",
+    "edgeor_east_tintmask": "textures/blocks/edgeor/edgeor_east_tintmask.png",
+    "edgeor_bottom_base": "textures/blocks/edgeor/edgeor_bottom_base.png",
+    "edgeor_bottom_tintmask": "textures/blocks/edgeor/edgeor_bottom_tintmask.png",
+    "edgeor_top_rising_base": "textures/blocks/edgeor/edgeor_top_rising_base.png",
+    "edgeor_top_rising_tintmask": "textures/blocks/edgeor/edgeor_top_rising_tintmask.png",
+    "edgeor_top_falling_base": "textures/blocks/edgeor/edgeor_top_falling_base.png",
+    "edgeor_top_falling_tintmask": "textures/blocks/edgeor/edgeor_top_falling_tintmask.png",
+    "edgeor_top_both_base": "textures/blocks/edgeor/edgeor_top_both_base.png",
+    "edgeor_top_both_tintmask": "textures/blocks/edgeor/edgeor_top_both_tintmask.png",
+    "ifor_back_base": "textures/blocks/ifor/ifor_back_base.png",
+    "ifor_back_base_a_tintmask": "textures/blocks/ifor/ifor_back_a_tintmask.png",
+    "ifor_west_base": "textures/blocks/ifor/ifor_west_base.png",
+    "ifor_west_base_b_tintmask": "textures/blocks/ifor/ifor_west_b_tintmask.png",
+    "ifor_east_base": "textures/blocks/ifor/ifor_east_base.png",
+    "ifor_east_control_tintmask": "textures/blocks/ifor/ifor_east_control_tintmask.png",
+    "ifor_front_base": "textures/blocks/ifor/ifor_front_base.png",
+    "ifor_bottom_base": "textures/blocks/ifor/ifor_bottom_base.png",
+    "ifor_top_eq_base": "textures/blocks/ifor/ifor_top_eq_base.png",
+    "ifor_top_ne_base": "textures/blocks/ifor/ifor_top_ne_base.png",
+    "ifor_top_gt_base": "textures/blocks/ifor/ifor_top_gt_base.png",
+    "ifor_top_ge_base": "textures/blocks/ifor/ifor_top_ge_base.png",
+    "ifor_top_lt_base": "textures/blocks/ifor/ifor_top_lt_base.png",
+    "ifor_top_le_base": "textures/blocks/ifor/ifor_top_le_base.png",
+    "routor_via_mode1_bottom_base": "textures/blocks/routor/routor_via_mode1_bottom_base.png",
+    "routor_via_mode1_bottom_tintmask": "textures/blocks/routor/routor_via_mode1_bottom_tintmask.png",
+    "routor_via_mode2_bottom_base": "textures/blocks/routor/routor_via_mode2_bottom_base.png",
+    "routor_via_mode2_bottom_tintmask": "textures/blocks/routor/routor_via_mode2_bottom_tintmask.png",
+    "routor_via_mode3_bottom_base": "textures/blocks/routor/routor_via_mode3_bottom_base.png",
+    "routor_via_mode3_bottom_tintmask": "textures/blocks/routor/routor_via_mode3_bottom_tintmask.png"
   },
   "animations": {
     "pulsor_top_firing": {
@@ -1650,7 +1705,10 @@
         "tint:routor_mode3_back_base": "routor_mode3_back_tintmask",
         "tint:routor_mode3_front_base": "routor_mode3_front_tintmask",
         "tint:routor_mode3_side_base": "routor_mode3_side_tintmask",
-        "tint:routor_mode3_top_base": "routor_mode3_top_tintmask"
+        "tint:routor_mode3_top_base": "routor_mode3_top_tintmask",
+        "tint:routor_via_mode1_bottom_base": "routor_via_mode1_bottom_tintmask",
+        "tint:routor_via_mode2_bottom_base": "routor_via_mode2_bottom_tintmask",
+        "tint:routor_via_mode3_bottom_base": "routor_via_mode3_bottom_tintmask"
       }
     },
     "blue_torch": {
@@ -2821,6 +2879,59 @@
         "tint:swivelor_top_d16_base": "swivelor_top_d16_tintmask",
         "tint:swivelor_top_d32_base": "swivelor_top_d32_tintmask",
         "tint:swivelor_top_d64_base": "swivelor_top_d64_tintmask"
+      }
+    },
+    "countor": {
+      "faces": {
+        "front": "countor_front_base",
+        "back": "countor_back_base",
+        "side": "countor_east_base",
+        "top": "countor_top_wrap_up_base",
+        "bottom": "countor_bottom_base"
+      },
+      "masks": {
+        "tint:countor_front_base": "countor_front_tintmask",
+        "tint:countor_back_base": "countor_back_step_tintmask",
+        "tint:countor_west_base": "countor_west_reset_tintmask",
+        "tint:countor_east_base": "countor_east_ceiling_tintmask",
+        "tint:countor_bottom_base": "countor_bottom_tintmask",
+        "tint:countor_top_wrap_up_base": "countor_top_wrap_up_tintmask",
+        "tint:countor_top_wrap_down_base": "countor_top_wrap_down_tintmask",
+        "tint:countor_top_clamp_up_base": "countor_top_clamp_up_tintmask",
+        "tint:countor_top_clamp_down_base": "countor_top_clamp_down_tintmask"
+      }
+    },
+    "edgeor": {
+      "faces": {
+        "front": "edgeor_front_base",
+        "back": "edgeor_back_base",
+        "side": "edgeor_east_base",
+        "top": "edgeor_top_rising_base",
+        "bottom": "edgeor_bottom_base"
+      },
+      "masks": {
+        "tint:edgeor_front_base": "edgeor_front_tintmask",
+        "tint:edgeor_back_base": "edgeor_back_input_tintmask",
+        "tint:edgeor_west_base": "edgeor_west_tintmask",
+        "tint:edgeor_east_base": "edgeor_east_tintmask",
+        "tint:edgeor_bottom_base": "edgeor_bottom_tintmask",
+        "tint:edgeor_top_rising_base": "edgeor_top_rising_tintmask",
+        "tint:edgeor_top_falling_base": "edgeor_top_falling_tintmask",
+        "tint:edgeor_top_both_base": "edgeor_top_both_tintmask"
+      }
+    },
+    "ifor": {
+      "faces": {
+        "front": "ifor_front_base",
+        "back": "ifor_back_base",
+        "side": "ifor_east_base",
+        "top": "ifor_top_eq_base",
+        "bottom": "ifor_bottom_base"
+      },
+      "masks": {
+        "tint:ifor_back_base": "ifor_back_base_a_tintmask",
+        "tint:ifor_west_base": "ifor_west_base_b_tintmask",
+        "tint:ifor_east_base": "ifor_east_control_tintmask"
       }
     }
   }

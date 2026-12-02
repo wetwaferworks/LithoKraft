@@ -1,0 +1,322 @@
+{
+  "format": "lithokraft_countor_voxel_v1",
+  "version": "v1",
+  "status": "PROPOSED (v1, 2026-12-02): pending JD review",
+  "engine_id": "lithokraft:countor",
+  "resolution": 32,
+  "lthm_level": 5,
+  "credit": "Wet Wafer Works \u00b7 LithoKraft \u00b7 Art direction: CloudAtlas \u00b7 Component data: Cortana \u00b7 Recommendations: Nikki Neon",
+  "axes": "x=east, y=up, z=south; FRONT/output z=0 (north, away from the family camera), BACK z=31, WEST (left) x=0, EAST (right) x=31",
+  "shape": "slab_3_16 + raised housing (Bitor / Repeator / Fusor family)",
+  "ports": {
+    "back_south": "STEP: each rising edge counts one (event-driven)",
+    "west_left": "RESET: rising edge sets the count to 0 (to the start value when counting down: OPEN)",
+    "east_right": "CEILING N: the top of the count, 0-64",
+    "front_north": "output = current count, 0-64"
+  },
+  "materials": {
+    "1": {
+      "name": "base",
+      "neutral_hex": "#2B3040",
+      "tint": false
+    },
+    "2": {
+      "name": "bevel",
+      "neutral_hex": "#3C4357",
+      "tint": false
+    },
+    "3": {
+      "name": "etch",
+      "neutral_hex": "#454D63",
+      "tint": false
+    },
+    "4": {
+      "name": "glow_seam",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "5": {
+      "name": "button_up",
+      "neutral_hex": "#9A9A9A",
+      "tint": true
+    },
+    "6": {
+      "name": "button_down",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "7": {
+      "name": "button_well",
+      "neutral_hex": "#161922",
+      "tint": false
+    },
+    "8": {
+      "name": "readout_window",
+      "neutral_hex": "#090724",
+      "tint": false
+    },
+    "9": {
+      "name": "housing",
+      "neutral_hex": "#1D165A",
+      "tint": false
+    },
+    "10": {
+      "name": "accent",
+      "neutral_hex": "#9F77EC",
+      "tint": false
+    },
+    "11": {
+      "name": "pale",
+      "neutral_hex": "#C8A9F6",
+      "tint": false
+    },
+    "12": {
+      "name": "glyph",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "13": {
+      "name": "bezel",
+      "neutral_hex": "#3C268E",
+      "tint": false
+    },
+    "14": {
+      "name": "rotor",
+      "neutral_hex": "#5B3DB5",
+      "tint": false
+    },
+    "15": {
+      "name": "well",
+      "neutral_hex": "#090724",
+      "tint": false
+    },
+    "16": {
+      "name": "channel",
+      "neutral_hex": "#5B3DB5",
+      "tint": true
+    },
+    "17": {
+      "name": "port_b",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "18": {
+      "name": "purple_glow",
+      "neutral_hex": "#8B65DD",
+      "tint": false
+    },
+    "19": {
+      "name": "port_c",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "20": {
+      "name": "purple_dim",
+      "neutral_hex": "#2A1F6E",
+      "tint": false
+    },
+    "21": {
+      "name": "sclera",
+      "neutral_hex": "#C8A9F6",
+      "tint": false
+    },
+    "22": {
+      "name": "iris_out",
+      "neutral_hex": "#5B3DB5",
+      "tint": false
+    },
+    "23": {
+      "name": "iris_in",
+      "neutral_hex": "#9F77EC",
+      "tint": false
+    },
+    "24": {
+      "name": "pupil",
+      "neutral_hex": "#090724",
+      "tint": false
+    },
+    "25": {
+      "name": "glint",
+      "neutral_hex": "#FFFFFF",
+      "tint": false
+    },
+    "26": {
+      "name": "lid",
+      "neutral_hex": "#3C268E",
+      "tint": false
+    },
+    "30": {
+      "name": "resin_deep",
+      "neutral_hex": "#6A3510",
+      "tint": false
+    },
+    "31": {
+      "name": "resin",
+      "neutral_hex": "#B5651B",
+      "tint": false
+    },
+    "32": {
+      "name": "resin_mid",
+      "neutral_hex": "#DE8A2A",
+      "tint": false
+    },
+    "33": {
+      "name": "resin_hi",
+      "neutral_hex": "#F4B24A",
+      "tint": false
+    },
+    "34": {
+      "name": "resin_spec",
+      "neutral_hex": "#FFE2A0",
+      "tint": false
+    },
+    "35": {
+      "name": "casing",
+      "neutral_hex": "#2B3040",
+      "tint": false
+    },
+    "36": {
+      "name": "casing_rail",
+      "neutral_hex": "#3C4357",
+      "tint": false
+    },
+    "27": {
+      "name": "port_d",
+      "neutral_hex": "#FFFFFF",
+      "tint": true
+    },
+    "28": {
+      "name": "colorless",
+      "neutral_hex": "#B8BCD0",
+      "tint": false
+    },
+    "29": {
+      "name": "via_link",
+      "neutral_hex": "#9F77EC",
+      "tint": false
+    },
+    "37": {
+      "name": "readout_lit",
+      "neutral_hex": "#A970FF",
+      "tint": false
+    }
+  },
+  "tint_colors": {
+    "red": {
+      "off": "#5A5556",
+      "on": "#FF514B"
+    },
+    "blue": {
+      "off": "#535659",
+      "on": "#2FB4FF"
+    }
+  },
+  "tint_channels": {
+    "output": {
+      "mats": [
+        4,
+        12,
+        16
+      ],
+      "mask": "countor_*_tintmask.png"
+    },
+    "step": {
+      "mats": [
+        17
+      ],
+      "mask": "countor_*_step_tintmask.png"
+    },
+    "reset": {
+      "mats": [
+        19
+      ],
+      "mask": "countor_*_reset_tintmask.png"
+    },
+    "ceiling": {
+      "mats": [
+        27
+      ],
+      "mask": "countor_*_ceiling_tintmask.png"
+    }
+  },
+  "readout_purple": "#A970FF (shader READOUT_PURPLE; models use material 37, unlit = material 20 #2A1F6E)",
+  "states": [
+    {
+      "state": "wrap_up",
+      "overflow": "wrap",
+      "direction": "up",
+      "lthm": "models/countor_wrap_up.lthm",
+      "voxels_json": "models/countor_wrap_up.voxels.json",
+      "cells": 7000
+    },
+    {
+      "state": "wrap_down",
+      "overflow": "wrap",
+      "direction": "down",
+      "lthm": "models/countor_wrap_down.lthm",
+      "voxels_json": "models/countor_wrap_down.voxels.json",
+      "cells": 7000
+    },
+    {
+      "state": "clamp_up",
+      "overflow": "clamp",
+      "direction": "up",
+      "lthm": "models/countor_clamp_up.lthm",
+      "voxels_json": "models/countor_clamp_up.voxels.json",
+      "cells": 7000
+    },
+    {
+      "state": "clamp_down",
+      "overflow": "clamp",
+      "direction": "down",
+      "lthm": "models/countor_clamp_down.lthm",
+      "voxels_json": "models/countor_clamp_down.voxels.json",
+      "cells": 7000
+    }
+  ],
+  "readout": {
+    "type": "shader, MODE_READOUT (Catchor / Thresholdor convention)",
+    "mask": "textures/masks/countor_readout_mask.png",
+    "mask_encoding": "R = 16 x segment index (tens 1-7, ones 8-14; bit order a,b,c,d,e,f,g = seg 1..7), G = 255 inside a segment, B = 0",
+    "value": "vVal = count 0-64; tens blank below 10; ones always shown (so 0 shows '0')",
+    "geometry_px_128": {
+      "tens_x": 40,
+      "ones_x": 68,
+      "y": 48,
+      "digit": "20 x 28 (glyph px 2 x 2, seven-segment 5 x 7 cells)",
+      "window_interior": "x36-91, y44-79 (even 4 px margin on all four sides)"
+    },
+    "colors": {
+      "lit": "#A970FF",
+      "ghost_88": "#1D165A (baked in the top base)"
+    }
+  },
+  "indicators": {
+    "overflow": {
+      "wrap": "ring with an open notch (loops back)",
+      "clamp": "H bracket (stops at both ends)",
+      "masks": [
+        "countor_ind_wrap_mask.png",
+        "countor_ind_clamp_mask.png"
+      ]
+    },
+    "direction": {
+      "up": "triangle up",
+      "down": "triangle down",
+      "masks": [
+        "countor_ind_up_mask.png",
+        "countor_ind_down_mask.png"
+      ]
+    },
+    "lit": "mask white = lit #A970FF; the base top draws all four glyphs unlit (#2A1F6E); the four baked top_*_<state> textures show each state"
+  },
+  "controls": {
+    "use": "toggles Wrap / Clamp",
+    "sneak_use": "toggles Count Up / Down"
+  },
+  "port_glyphs": {
+    "STEP": "rising-step pictogram (back)",
+    "RESET": "zero (west)",
+    "CEILING": "bar over N (east)"
+  }
+}

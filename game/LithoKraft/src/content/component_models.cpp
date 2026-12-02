@@ -15,6 +15,8 @@ constexpr const char* kModels[] = {
     "pulsor_idle", "pulsor_firing", "latchor_off", "latchor_on", "randor_idle", "randor_rolling",
     "catchor_idle", "catchor_firing", "keyboard_idle", "switch_off", "switch_on", "button_up", "button_pressed",
     "routor_mode1", "routor_mode2", "routor_mode3", "dividor",
+    "edgeor_rising", "edgeor_falling", "edgeor_both", "ifor_eq", "ifor_ne", "ifor_gt", "ifor_ge", "ifor_lt", "ifor_le",
+    "countor_wrap_up", "countor_wrap_down", "countor_clamp_up", "countor_clamp_down",  // 2026-12-02: CloudAtlas Edgeor / If-Or / Countor v1
     "dialor_v01", "dialor_v32", "dialor_v64", "watchor", "bitor_and", "bitor_or", "bitor_xor", "bitor_nor", "pushor_retracted", "swivelor_d00", "swivelor_d16", "swivelor_d32", "swivelor_d64",
     "via_single", "via_top", "via_bottom", "via_mid", "via_elbow_single", "via_elbow_upjoint", "via_elbow_sidejoint", "via_elbow_mid"};  // B9 2026-11-12: CloudAtlas Via B lattice cage + elbows  // B9 2026-11-12: CloudAtlas Swivelor row B detent stills
     //  // B9 2026-11-12: CloudAtlas Pushor row B retracted (extended stills illustrative, not installed)

@@ -1,40 +1,35 @@
 // Countor (2026-12-02). See countor.h.
 #include "countor.h"
-#include <algorithm>
+#include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
-int countorCeiling(int right) {
-  const int r = std::clamp(right, 0, kMaxSignal);
-  return r == 0 ? kMaxSignal : r;
-}
+int countorCeiling(int right) { return int(kCountorCeiling[size_t(satSignal(right))]); }  // 0 -> kMaxSignal, else itself
 
 ComponentStep cCountor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
   const int f = stFacing(st);
   const int ceil = countorCeiling(in.right(f));
-  const int down = countDown(st) ? 1 : 0;
-  const int wrap = clampMode(st) ? 0 : 1;
-  const int aux = (clampMode(st) ? int(kAuxClamp) : 0) | (down ? int(kAuxDown) : 0);
+  const int down = int(countDown(st));
+  const int wrap = 1 - int(clampMode(st));
+  const int aux = int(clampMode(st)) * int(kAuxClamp) | down * int(kAuxDown);
   // Lowered ceiling clamps the stored count at once; published output is last tick's value.
-  int cur = int(m.prevIn);
-  cur = cur > ceil ? ceil : cur;
-  cur = cur < 0 ? 0 : cur;
-  const int stepHigh = in.back(f) > 0 ? 1 : 0;
-  const int resetHigh = in.left(f) > 0 ? 1 : 0;
+  const int cur = minBF(int(m.prevIn), ceil);  // prevIn is 0..255; never negative
+  const int stepHigh = int(in.back(f) > 0);
+  const int resetHigh = int(in.left(f) > 0);
   const int prevStep = m.prevClk & 1;
   const int prevReset = (m.prevClk >> 1) & 1;
   const int stepEdge = stepHigh & (1 - prevStep);
   const int resetEdge = resetHigh & (1 - prevReset);
-  const int inc = cur + 1;
-  const int dec = cur - 1;
-  const int incOv = inc > ceil ? 1 : 0;
-  const int decUn = dec < 0 ? 1 : 0;
-  const int incNext = incOv ? (wrap ? 0 : ceil) : inc;
-  const int decNext = decUn ? (wrap ? ceil : 0) : dec;
-  const int stepped = down ? decNext : incNext;
-  const int resetVal = down ? ceil : 0;
+  // Saturating step: every intermediate stays in [0, ceil] (ceil <= kMaxSignal); the overflow /
+  // underflow flags pick wrap (to 0 / ceil) or clamp (stay on the edge) without wraparound.
+  const int incOv = int(cur >= ceil);
+  const int decUn = int(cur <= 0);
+  const int incNext = incOv * ((1 - wrap) * ceil) + (1 - incOv) * (cur + 1 - incOv);
+  const int decNext = decUn * (wrap * ceil) + (1 - decUn) * (cur - 1 + decUn);
+  const int stepped = down * decNext + (1 - down) * incNext;
+  const int resetVal = down * ceil;
   // RESET wins over STEP in the same tick. No edge: keep the (possibly clamped) count.
-  const int next = resetEdge ? resetVal : (stepEdge ? stepped : cur);
+  const int next = resetEdge * resetVal + (1 - resetEdge) * (stepEdge * stepped + (1 - stepEdge) * cur);
   const int out = int(m.prevSide);
   m.prevSide = uint8_t(next);
   m.prevIn = uint8_t(next);

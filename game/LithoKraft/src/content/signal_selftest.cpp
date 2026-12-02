@@ -18,6 +18,7 @@
 #include "components/edgeor.h"  // 2026-12-02
 #include "components/ifor.h"  // 2026-12-02
 #include "components/countor.h"  // 2026-12-02
+#include "components/pin_bands.h"  // 2026-12-02: pin-band tables from kMaxSignal
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
 #include <format>
@@ -4469,6 +4470,68 @@ int runSignalSelfTest() {
             "LIVE TIMING: Edgeor publishes at T+1 (own arm, no shared queue)");
       check(firstHighAfterEdge(kPulsor) == 2,
             "LIVE TIMING: a live Pulsor relay publishes at T+2 (own arm + shared queue)");
+    }
+
+    {  // Pin bands (2026-12-02): const tables derived from kMaxSignal + saturating branch-free math must
+       // reproduce the shipped 64 behaviour exactly. Reference = the literal bands / formulas of 5c7c20ad.
+      static constexpr uint8_t kRefIfor[65] = {
+          7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+          3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
+      bool sat = true, ifTab = true, ifOp = true, ceilOk = true, via = true;
+      for (int v = -300; v <= 300; ++v) sat = sat && satSignal(v) == std::clamp(v, 0, 64);
+      for (int i = 0; i <= 64; ++i) ifTab = ifTab && components::kIforBand[size_t(i)] == kRefIfor[i];
+      for (int r = -5; r <= 70; ++r) {
+        const int rr = std::clamp(r, 0, 64);
+        ceilOk = ceilOk && countorCeiling(r) == (rr == 0 ? 64 : rr);
+        for (int sop = 0; sop < 6; ++sop) ifOp = ifOp && iforOpFor(r, sop) == (kRefIfor[rr] == 7 ? sop % 6 : int(kRefIfor[rr]));
+        for (int valid = 0; valid < 2; ++valid)
+          for (int sm = 0; sm < 3; ++sm) {
+            ComponentInputs in;
+            in.bottomViaValid = valid != 0;
+            in.bottomVia = r;
+            via = via && routorViaMode(in, sm) == ((!valid || rr == 0) ? sm : (rr >= 1) + (rr >= 22) + (rr >= 43) - 1);
+          }
+      }
+      check(sat && ifTab && ifOp && ceilOk && via,
+            "PIN BANDS: tables derived from kMaxSignal equal the shipped 64 bands (If-Or 10/11/11/11/10/11, Routor Via 22/43, Countor ceiling); satSignal is a clamp");
+      // Countor: the saturating branch-free tick equals the literal 5c7c20ad tick over a long random run.
+      {
+        const cCountor c;
+        const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+        ComponentInputs in;
+        ComponentMemory m{}, rm{};
+        CellState st = makeState(0, f, 0, false);
+        uint32_t rng = 0xC0FFEEu;
+        auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+        bool same = true;
+        for (int t = 0; t < 50000; ++t) {
+          if ((rnd() % 3) == 0) in.side[size_t(B)] = int(rnd() % 66);
+          if ((rnd() % 7) == 0) in.side[size_t(L)] = int(rnd() % 66);
+          if ((rnd() % 11) == 0) in.side[size_t(R)] = int(rnd() % 66);
+          if ((rnd() % 150) == 0) st = *c.use(st, m);
+          if ((rnd() % 150) == 0) st = *c.useAlt(st, m);
+          const ComponentStep k = c.tick(in, st, m);
+          // reference (literal 5c7c20ad Countor)
+          const int rr = std::clamp(in.side[size_t(R)], 0, 64);
+          const int ceil = rr == 0 ? 64 : rr;
+          const int down = cCountor::countDown(st) ? 1 : 0, wrap = cCountor::clampMode(st) ? 0 : 1;
+          const int aux = (cCountor::clampMode(st) ? int(cCountor::kAuxClamp) : 0) | (down ? int(cCountor::kAuxDown) : 0);
+          int cur = int(rm.prevIn);
+          cur = cur > ceil ? ceil : cur;
+          cur = cur < 0 ? 0 : cur;
+          const int sh = in.side[size_t(B)] > 0 ? 1 : 0, rh = in.side[size_t(L)] > 0 ? 1 : 0;
+          const int se = sh & (1 - (rm.prevClk & 1)), re = rh & (1 - ((rm.prevClk >> 1) & 1));
+          const int inc = cur + 1, dec = cur - 1;
+          const int incNext = inc > ceil ? (wrap ? 0 : ceil) : inc;
+          const int decNext = dec < 0 ? (wrap ? ceil : 0) : dec;
+          const int next = re ? (down ? ceil : 0) : (se ? (down ? decNext : incNext) : cur);
+          const int rout = int(rm.prevSide);
+          rm.prevSide = uint8_t(next); rm.prevIn = uint8_t(next); rm.prevClk = uint8_t(sh | (rh << 1));
+          same = same && k.out == rout && k.state == makeState(rout, f, aux, rout > 0) && m.prevIn == rm.prevIn &&
+                 m.prevSide == rm.prevSide && m.prevClk == rm.prevClk;
+        }
+        check(same, "PIN BANDS: Countor saturating branch-free tick equals the literal 64 tick (50k random ticks, out / state / memory)");
+      }
     }
 
     {  // live sim + world-hash identity at handshake worker counts 1, 2, 4, 8, 12

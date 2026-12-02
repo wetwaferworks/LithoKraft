@@ -9,6 +9,11 @@
 #include "lithokraft/content/chipor_viewport.h"
 #include "lithokraft/content/component_models.h"  // 2026-11-04 CloudAtlas components-v2
 #include "components/swivelor_detent.h"  // B9 2026-11-12: Swivelor detent stills
+#include "components/edgeor.h"  // 2026-12-02: CloudAtlas Edgeor / If-Or / Countor art
+#include "components/ifor.h"
+#include "components/countor.h"
+#include "components/routor.h"
+#include "components/pin_bands.h"  // Routor Via socket: same band table as the sim
 #include "lithokraft/content/foliage.h"  // Cortana 2026-10-15 2010 [GAME]
 #include "lithokraft/content/post.h"  // 2026-10-25 Posts
 #include "lithokraft/content/repeator.h"  // Cortana 2026-10-15 2215 [GAME]
@@ -309,6 +314,7 @@ struct V2Look {
   const char* state = nullptr;  // texture state tag (nullptr = none)
   const char* state0 = nullptr; // default state (textures that exist only there)
   int roX = -1, roY = -1;       // readout tens-digit origin, 128 space (-1 = none)
+  int roW = 24, roH = 14;       // readout window size in 128 space (Catchor family 24 x 14; Countor 48 x 28)
   int value = 0; bool lit = false;
   int turns = -1;               // quarter turns (-1 = the cell facing)
 };
@@ -359,10 +365,27 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       }
       break;
     case SimRole::Pulsor: set("pulsor", "pulsor", on ? "firing" : "idle", "idle"); break;
-    case SimRole::Edgeor:
-    case SimRole::IfOr:
-    case SimRole::Countor:
-      return false;  // 2026-12-02: placeholder box until CloudAtlas models land
+    // 2026-12-02 (JD approved CloudAtlas art, v1): one still per state in force. Edgeor Rising / Falling / Both
+    // (aux mode); If-Or the Use-selected static operator (aux; a live RIGHT-pin band can override it in the sim,
+    // the effective operator is not in the cell state, so the still follows the static one: OPEN); Countor
+    // wrap / clamp x up / down (aux bits). Countor shows the published count in the two-digit readout.
+    case SimRole::Edgeor: {
+      static constexpr const char* kM[3] = {"rising", "falling", "both"};
+      set("edgeor", "edgeor", kM[components::cEdgeor::mode(s)], "rising");
+      break;
+    }
+    case SimRole::IfOr: {
+      static constexpr const char* kOp[6] = {"eq", "ne", "gt", "ge", "lt", "le"};
+      set("ifor", "ifor", kOp[components::cIfOr::staticOp(s)], "eq");
+      break;
+    }
+    case SimRole::Countor: {
+      static constexpr const char* kS[4] = {"wrap_up", "wrap_down", "clamp_up", "clamp_down"};
+      set("countor", "countor", kS[int(components::cCountor::clampMode(s)) * 2 + int(components::cCountor::countDown(s))], "wrap_up");
+      L.roX = 40; L.roY = 48; L.roW = 48; L.roH = 28;  // CloudAtlas digit window, 128 space (mask segments x40-87, y48-75)
+      L.value = stValue(s); L.lit = true;
+      break;
+    }
     case SimRole::Latchor: set("fast_latch", "latchor", on ? "on" : "off", "off");
       L.model = std::string("latchor_") + (on ? "on" : "off");
       L.roX = 52; L.roY = 37; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : kMaxSignal; L.lit = on; break;
@@ -406,6 +429,15 @@ bool meshComponentV2(const CustomBlock& cell, const BlockDef& def, MeshWriter& o
   if (!fEast) fEast = fSide;
   if (!fWest) fWest = fSide;
   if (!fBottom) fBottom = fSide;
+  // 2026-12-02 (CloudAtlas, optional): Routor underside "Via mode socket", drawn only while an upright Via sits
+  // directly beneath (the same cell the sim reads); the lit numeral is the effective mode (Via band, else aux).
+  // No Via -> the unchanged plain bottom. Texture only; the model is the approved Routor.
+  if (cell.id == kRedirectorSelect && viaAxis(cell.neighbor(0, -1, 0)) == 0) {
+    const int band = int(components::kRoutorViaBand[size_t(components::satSignal(stValue(cell.neighborState(0, -1, 0))))]);
+    const int eff = band < 0 ? int(stAux(cell.state) & 3) : band;
+    static constexpr const char* kSock[3] = {"routor_via_mode1_bottom_base", "routor_via_mode2_bottom_base", "routor_via_mode3_bottom_base"};
+    if (const FaceMaterial* m = cell.materials.named(kSock[eff > 2 ? 0 : eff])) fBottom = m;
+  }
   for (const foliage::Quad& q : mesh->quads) {
     const FaceMaterial* pick = q.face == 2 ? fTop : q.face == 5 ? fFront : q.face == 4 ? fBack :
                                q.face == 0 ? fEast : q.face == 1 ? fWest : q.face == 3 ? fBottom : fSide;
@@ -426,8 +458,7 @@ bool meshComponentV2(const CustomBlock& cell, const BlockDef& def, MeshWriter& o
     const FaceMaterial* mask = cell.materials.named(std::string(def.tex) + "_v2_readout_mask");
     if (mask) {
       // Window footprint in 1/16 (128-space px / 8; image row = local z), one texel above the model top there.
-      int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
-      v2ReadoutFootprint(L.roX, L.roY, x0, x1, z0, z1);
+      const int x0 = L.roX / 8, x1 = (L.roX + L.roW + 7) / 8, z0 = L.roY / 8, z1 = (L.roY + L.roH + 7) / 8;  // = v2ReadoutFootprint at 24 x 14
       const int top = cComponentModels::topAt(*mesh, (x0 + x1) / 2, (z0 + z1) / 2);
       if (top >= 0 && top < 16) {
         foliage::Quad q{};

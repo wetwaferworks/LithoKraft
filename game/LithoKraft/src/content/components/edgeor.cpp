@@ -1,11 +1,12 @@
 // Edgeor (2026-12-02). See edgeor.h.
 #include "edgeor.h"
+#include "pin_bands.h"
 #include <format>
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
 ComponentStep cEdgeor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
   const int f = stFacing(st);
-  const int data = in.back(f) > 0 ? 1 : 0;
+  const int data = int(in.back(f) > 0);
   const int md = mode(st);
   const int prev = m.prevIn & 1;
   const int rising = data & (1 - prev);
@@ -14,10 +15,10 @@ ComponentStep cEdgeor::tick(const ComponentInputs& in, CellState st, ComponentMe
   const int wantF = (md == kFalling) | (md == kBoth);
   const int edge = (wantR & rising) | (wantF & falling);
   // Pulsor relay: arm on the edge tick, emit the pending pulse next tick (settle cannot cascade).
-  const int pending = m.prevSide > 0 ? 1 : 0;
-  m.prevSide = uint8_t(edge ? kMaxSignal : 0);
+  const int pending = int(m.prevSide > 0);
+  m.prevSide = uint8_t(edge * kMaxSignal);
   m.prevIn = uint8_t(data);
-  const int out = pending ? kMaxSignal : 0;
+  const int out = pending * kMaxSignal;
   return {out, 0, makeState(out, f, md, out > 0), out > 0};
 }
 std::optional<CellState> cEdgeor::use(CellState st, ComponentMemory&) const {
