@@ -34,6 +34,9 @@ struct LithoReader {
   std::function<BlockId(int, int, int)> block;
   std::function<CellState(int, int, int)> state;
   std::function<bool(int, int, int)> strongPowered;  ///< cSignalSim::strongPowered in the game
+  /// Wire strength at a cell (lkWireStrength). Set when LK_SIGNAL_U8 is on, where Trace strength lives in the
+  /// plane and the state value bits are 0. Empty (flag off): the state value bits, as always.
+  std::function<int(int, int, int)> wireStrength;
 };
 
 constexpr int kLithoTopCount = 3, kLithoBottomCount = 5, kLithoLaserReach = 16;

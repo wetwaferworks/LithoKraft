@@ -53,6 +53,7 @@
 #include "lithokraft/content/items.h"
 #include "lithokraft/game/item_drops.h"
 #include "litholattice/storage/file_contract.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength
 #include "lithokraft/content/signal_world.h"
 #include "lithokraft/game/tick_signal_posts.h"  // t46u 6b-3b
 #include "lithokraft/content/circuit_scene.h"
@@ -3304,9 +3305,11 @@ int Game::surfaceYAt(int x, int z) {
 LithoReader Game::lithoReader() {
   ChunkMap& ch = active_->chunks;
   const cSignalSim& sig = static_cast<cSignalWorldSim&>(sim_->simulation()).signal();
-  return LithoReader{[&ch](int x, int y, int z) { return ch.get(x, y, z); },
-                     [&ch](int x, int y, int z) { return ch.getState(x, y, z); },
-                     [&ch, &sig](int x, int y, int z) { return sig.strongPowered(ch, x, y, z); }};
+  LithoReader rd{[&ch](int x, int y, int z) { return ch.get(x, y, z); },
+                 [&ch](int x, int y, int z) { return ch.getState(x, y, z); },
+                 [&ch, &sig](int x, int y, int z) { return sig.strongPowered(ch, x, y, z); }};
+  if constexpr (kSignalU8) rd.wireStrength = [&ch](int x, int y, int z) { return lkWireStrength(ch, x, y, z); };  // wire strength is in the plane
+  return rd;
 }
 
 bool Game::cameraRaycast(Vec3 origin, Vec3 dir, float maxDist, float& hitDist) {

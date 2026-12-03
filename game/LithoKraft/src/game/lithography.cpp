@@ -25,7 +25,8 @@ bool fedByStrong(const LithoReader& w, int x, int y, int z) {
 
 // The middle top Connector takes Trace dust: lit flat Trace on top of it.
 bool fedByTrace(const LithoReader& w, int x, int y, int z) {
-  return isFlatWire(w.block(x, y + 1, z)) && stValue(w.state(x, y + 1, z)) > 0;
+  if (!isFlatWire(w.block(x, y + 1, z))) return false;
+  return (w.wireStrength ? w.wireStrength(x, y + 1, z) : int(stValue(w.state(x, y + 1, z)))) > 0;  // 8-bit Trace: plane strength
 }
 
 // Laser from one side: walking outward from the outer top Connector along direction `d`,

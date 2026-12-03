@@ -20,6 +20,7 @@
 #include "lithokraft/game/etching.h"
 #include "lithokraft/content/circuit_scene.h"  // Cortana 2026-10-15 1900: buildLithoMachine
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength
 #include "lithokraft/game/lithography.h"
 #include "lithokraft/game/inventory.h"
 #include "lithokraft/game/signing.h"
@@ -500,9 +501,10 @@ int runWiringSelfTest() {
     for (int cz = 0; cz < 4; ++cz)
       for (int cx = 0; cx < 6; ++cx) sim.scanColumn(w, cx, cz);
     for (int i = 0; i < 12; ++i) sim.tick(w, 0, 0, 100, [](int, int, int) {});
-    const LithoReader rd{[&](int x, int y, int z) { return w.get(x, y, z); },
-                         [&](int x, int y, int z) { return w.getState(x, y, z); },
-                         [&](int x, int y, int z) { return sim.strongPowered(w, x, y, z); }};
+    LithoReader rd{[&](int x, int y, int z) { return w.get(x, y, z); },
+                   [&](int x, int y, int z) { return w.getState(x, y, z); },
+                   [&](int x, int y, int z) { return sim.strongPowered(w, x, y, z); }};
+    if constexpr (kSignalU8) rd.wireStrength = [&](int x, int y, int z) { return lkWireStrength(w, x, y, z); };  // 8-bit Trace: plane strength
     const LithoMachine m = scanLithoMachine(rd, 24, 14, 24);
     std::printf("  litho wired: %s\n", m.describe().c_str());
     const CellState em = w.getState(21, 16, 24);
