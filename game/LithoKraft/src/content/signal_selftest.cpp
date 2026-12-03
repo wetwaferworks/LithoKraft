@@ -36,6 +36,7 @@
 #include "lithokraft/content/component.h"
 #include "lithokraft/content/compiled_comp_table.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkSetPointLevel
 #include "lithokraft/content/appearance.h"
 #include "litholattice/assets/image.h"  // B9 2026-11-11: Dialor readout mask check
 #include <fstream>  // B9 2026-11-12: readout purple shader check
@@ -783,9 +784,9 @@ int runSignalSelfTest() {
   w.setState(50, y, 46, makeState(44, E, 0, false));
   bool lOk = true;
   for (int in : {10, 43, 44, 45, 64, 1, 44, 0}) {
-    setW(49, y, 46, in); run(1);
+    setW(49, y, 46, lkSetPointLevel(in)); run(1);  // 8-bit Trace: inputs on the level scale (x4 on)
     const int out = val(51, y, 46);
-    if (out != (in == 44 ? 44 : 0)) { lOk = false; std::printf("  [L] in %d -> out %d\n", in, out); }
+    if (out != (in == 44 ? lkSetPointLevel(44) : 0)) { lOk = false; std::printf("  [L] in %d -> out %d\n", in, out); }
   }
   check(lOk, "latchor set to 44: only an input of exactly 44 fires (44, that tick); 10/43/45/64/1 give nothing");
 
@@ -3704,8 +3705,8 @@ int runSignalSelfTest() {
     check(sb != nullptr && sid && *sid == kSwivelor && sd.name == "Swivelor" && roleOf(sd) == SimRole::Swivelor && sd.shape == Shape::Cube &&
               (sd.flags & kDirectional) != 0 && (sd.flags & kInteractive) == 0 && !blockRegistry().findById("lithokraft:swiveler"),
           "SWIVELOR: lithokraft:swivelor registered (Swivelor, never Swiveler) with its behaviour and role; full directional cube, no use; one id");
-    check(components::swivelorDetentQuarter(0) == 0 && components::swivelorDetentQuarter(16) == 1 && components::swivelorDetentQuarter(32) == 2 &&
-              components::swivelorDetentQuarter(64) == 3 && components::swivelorDetentQuarter(1) == -1 && components::swivelorDetentQuarter(48) == -1,
+    check(components::swivelorDetentQuarter(0) == 0 && components::swivelorDetentQuarter(lkSetPointLevel(16)) == 1 && components::swivelorDetentQuarter(lkSetPointLevel(32)) == 2 &&
+              components::swivelorDetentQuarter(lkSetPointLevel(64)) == 3 && components::swivelorDetentQuarter(lkSetPointLevel(1)) == -1 && components::swivelorDetentQuarter(lkSetPointLevel(48)) == -1,
           "SWIVELOR: the stated detents 0 / 16 / 32 / 64 are quarter turns 0..3 (0 = home); other strengths are not detents (OPEN)");
     if (sb) {
       bool wells = true;
