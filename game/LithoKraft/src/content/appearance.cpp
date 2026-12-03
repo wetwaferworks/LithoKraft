@@ -1,4 +1,5 @@
 #include <atomic>
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkSetPointLevel
 #include "litholattice/core/log.h"
 #include "lithokraft/content/appearance.h"
 #include <algorithm>
@@ -338,7 +339,7 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
     case SimRole::Pushor: set("pushor", "pushor", "retracted", "retracted"); break;
     case SimRole::Swivelor: {  // B9 2026-11-12 (JD): row B, one still per STATED detent (0 / 16 / 32 / 64); no Trace tint
       static constexpr const char* kDet[4] = {"d00", "d16", "d32", "d64"};
-      const int q = components::swivelorDetentQuarter(stValue(s));
+      const int q = components::swivelorDetentQuarter(lkSetPointLevel(stValue(s)));
       set("swivelor", "swivelor", kDet[q < 0 ? 0 : q], "d00");  // not a stated detent (OPEN): home still
       break;
     }
