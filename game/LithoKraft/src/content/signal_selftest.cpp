@@ -21,6 +21,7 @@
 #include "components/pin_bands.h"  // 2026-12-02: pin-band tables from kMaxSignal
 #include "signal_u8_selftest.h"  // 2026-12-02: 8-bit Trace (LK_SIGNAL_U8) harness, Mr Data
 #include "signal_sat_u8_selftest.h"  // 2026-12-02: saturating uint8 helpers, exhaustive tests (Master Chief)
+#include "signal_overflow_u8_selftest.h"  // 2026-12-03: per-component overflow / saturation tests (Master Chief)
 #include "signal_plane_selftest.h"  // 2026-12-02: uint8 signal plane, x4 conversion, role migration, Pulsor relay flag
 #include "memor_plane_selftest.h"  // 2026-12-02: Memor memory copy vs plane copy
 #include "trace_ramp_selftest.h"  // 2026-12-02 (stage 6): 256-shade wire ramp maths
@@ -4824,6 +4825,7 @@ int runSignalSelfTest() {
   }
   fails += runSignalU8SelfTest();  // 2026-12-02: 8-bit Trace harness (signal_u8_selftest.h)
   fails += runSatU8SelfTest();  // 2026-12-02: signal_sat_u8.h exhaustive saturation tests (signal_sat_u8_selftest.h)
+  fails += runOverflowU8SelfTest();  // 2026-12-03: per-component overflow tests, [KNOWN] cases count as neither (signal_overflow_u8_selftest.h)
   fails += runSignalPlaneSelfTest();  // 2026-12-02: plane / conversion / role migration / Pulsor flag (signal_plane_selftest.h)
   fails += runMemorPlaneSelfTest();  // 2026-12-02: Memor copies agree after a settle and an import (memor_plane_selftest.h)
   fails += runLithoParitySelfTest();  // 2026-12-02: LithoIR vs interpreter parity (skips while the flag-on chip path is off)
