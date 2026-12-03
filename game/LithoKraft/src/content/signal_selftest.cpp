@@ -70,6 +70,18 @@ inline void driveWire(ChunkMap& m, int x, int y, int z, int s) {
   if constexpr (kSignalU8)
     if (roleOf(blockRegistry().def(m.get(x, y, z))) == SimRole::Wire) m.setSignal(x, y, z, lkStrengthV3ToV4(lkClampU8I32(int32_t(s))));
 }
+// 8-bit Trace retune helpers (2026-12-03). shadeOf(level): the 0..64 shade a CellState carries for a level (identity flag off).
+inline int shadeOf(int level) {
+  if constexpr (kSignalU8) return litholattice::signalPaletteIndex(level);
+  else return level;
+}
+// Decay view of a wire: the plane level minus (kMaxSignal - 64), floored at 0. A source at kMaxSignal reads 64, one block on 63, ...
+// so 1-per-block decay checks keep their old numbers in either build. Flag off: the state value, as before. Wires only.
+inline int dview(const ChunkMap& m, int x, int y, int z) {
+  if constexpr (!kSignalU8) return int(stValue(m.getState(x, y, z)));
+  const int lv = int(m.getSignal(x, y, z));
+  return lv > kMaxSignal - 64 ? lv - (kMaxSignal - 64) : 0;
+}
 }  // namespace
 
 int runSignalSelfTest() {
@@ -180,12 +192,12 @@ int runSignalSelfTest() {
       const int a=output(81,Z),b=output(80,Z+1);sourceMismatch+=a!=b||a<0||b<0;
       pulses+=b>0;wide+=b>0&&prev>0;
       hardMismatch+=sim.hardPower(q,80,Y,Z+2)!=b;
-      nearMismatch+=(stValue(viewState(q, 82,Y,Z))!=a)+(stValue(viewState(q, 81,Y,Z+2))!=b);
-      farMismatch+=(stValue(viewState(q, ax,Y,Z))!=a)+(stValue(viewState(q, bx,Y,Z+2))!=b);
+      nearMismatch+=(lkWireStrength(q, 82,Y,Z)!=a)+(lkWireStrength(q, 81,Y,Z+2)!=b);
+      farMismatch+=(lkWireStrength(q, ax,Y,Z)!=a)+(lkWireStrength(q, bx,Y,Z+2)!=b);
       const auto la=viewState(q, ax,Y+1,Z),lb=viewState(q, bx,Y+1,Z+2);
-      lampMismatch+=(la!=lb)+(stValue(la)!=prev)+(stValue(lb)!=prev);
+      lampMismatch+=(la!=lb)+(stValue(la)!=shadeOf(prev))+(stValue(lb)!=shadeOf(prev));
       stale+=(rendered(ax,Y+1,Z)!=la)+(rendered(bx,Y+1,Z+2)!=lb);
-      stale+=(stValue(rendered(ax,Y,Z))!=a)+(stValue(rendered(bx,Y,Z+2))!=b);
+      stale+=(stValue(rendered(ax,Y,Z))!=shadeOf(a))+(stValue(rendered(bx,Y,Z+2))!=shadeOf(b));
       if(t<20&&length==64&&path==0&&tps==20)
         std::printf("  N8 tick %d out %d/%d hard %d near %d/%d far %d/%d lamps %d/%d\n",t,a,b,sim.hardPower(q,80,Y,Z+2),stValue(viewState(q, 82,Y,Z)),stValue(viewState(q, 81,Y,Z+2)),stValue(viewState(q, ax,Y,Z)),stValue(viewState(q, bx,Y,Z+2)),stValue(la),stValue(lb));
       prev=b;
@@ -276,7 +288,7 @@ int runSignalSelfTest() {
       };
       uint32_t rng=0x751d1234u;auto random=[&](){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;};
       int nextToggle=4,nextReset=71,resetOff=-1,toggles=0,resets=0;
-      int desync=0,stale=0,flicker=0,missing=0,hardEdges=0,lit=0,transitions=0,previousLamp=0,previousWant=0,previousHard=0;
+      int desync=0,stale=0,flicker=0,missing=0,hardEdges=0,lit=0,transitions=0,previousLamp=0,previousWant=0,previousHard=0;int staleLamp=0,staleWire=0;
       uint64_t hash=1469598103934665603ull;
       auto rendered=[&](int x,int yy,int z){auto in=std::make_unique<MeshInput>();
         pinForMeshingInto(q,blockRegistry(),(X+x)>>4,yy>>4,(Z+z)>>4,1,1,kAir,*in,MeshEdge::Air,0);gatherPinned(*in);
@@ -288,17 +300,18 @@ int runSignalSelfTest() {
         if(t==resetOff)sim.use(q,X+2,Y+1,Z+2,dirty);
         if(hs)ws.tick(q,TickArea{2,1,8},dirty);else sim.tick(q,2,1,8,dirty);
         const auto a=viewState(q, X+out,Y-1,Z+1),b=viewState(q, X+out,Y+1,Z+1);
-        desync+=a!=b;stale+=(rendered(out,Y-1,1)!=a)+(rendered(out,Y+1,1)!=b);
-        stale+=rendered(3,Y,1)!=viewState(q, X+3,Y,Z+1);
+        desync+=a!=b;staleLamp+=(rendered(out,Y-1,1)!=a)+(rendered(out,Y+1,1)!=b);
+        staleWire+=rendered(3,Y,1)!=viewState(q, X+3,Y,Z+1);stale=staleLamp+staleWire;
         const int value=stValue(a);lit+=value>0;transitions+=value!=previousLamp;previousLamp=value;
         flicker+=value!=previousWant;
-        previousWant=mode==1?sim.hardPower(q,X+out,Y,Z+1):stValue(viewState(q, X+1,Y,Z+1));
+        previousWant=mode==1?shadeOf(sim.hardPower(q,X+out,Y,Z+1)):stValue(viewState(q, X+1,Y,Z+1));
         const int hard=sim.hardPower(q,X+66,Y,Z);
         if(hard!=previousHard){++hardEdges;for(bool d:dirtyFar)missing+=!d;}previousHard=hard;
         hash=(hash^uint64_t(a)^uint64_t(viewState(q, X+65,Y,Z))<<16)*1099511628211ull;
       }
       authority.stop();
       std::printf("  N7 random mode %d hs %d replay %d: toggles %d resets %d hardEdges %d missingDirty %d desync %d stale %d flicker %d lit %d transitions %d hash %llu\n",mode,hs,replay,toggles,resets,hardEdges,missing,desync,stale,flicker,lit,transitions,(unsigned long long)hash);
+      if(stale)std::printf("  [info] N7 stale split: lamp %d wire %d (mode %d hs %d)\n",staleLamp,staleWire,mode,hs);
       check(toggles>16&&resets>5&&lit>0&&transitions>8&&desync==0&&stale==0&&flicker==0,
         mode==0?"N7 WIRE: random toggles/clears keep paired lamp mesh snapshots exact, without flicker":
         mode==1?"N7 HARD SOLID: random toggles/clears keep paired lamp mesh snapshots exact, without flicker":
@@ -339,20 +352,20 @@ int runSignalSelfTest() {
     p(13, 10, kRedTrace); p(14, 11, kWaferSilicon); p(13, 11, kRedTorch);
     q.setState(13, 11, 2, withAttach(CellState(0), 6));  // wall-mounted, support east (JD screenshot)
     s.tick(q, 0, 0, 4, none);
-    check(stValue(viewState(q, 2, 10, 2)) == kMaxSignal && stValue(viewState(q, 6, 10, 2)) == kMaxSignal,
+    check(lkWireStrength(q, 2, 10, 2) == kMaxSignal && lkWireStrength(q, 6, 10, 2) == kMaxSignal,
           "LED BELOW: floating red/blue LEDs power same-colour Trace beneath (full flood)");
-    check(stValue(viewState(q, 13, 10, 2)) == kMaxSignal,
+    check(lkWireStrength(q, 13, 10, 2) == kMaxSignal,
           "LED BELOW: wall-mounted red LED powers ground Trace directly beneath its cell");
     bool stable = true;
     for (int i = 0; i < 8; ++i) {
       s.tick(q, 0, 0, 4, none);
-      stable &= stValue(viewState(q, 2, 10, 2)) == kMaxSignal && stValue(viewState(q, 6, 10, 2)) == kMaxSignal &&
-                stValue(viewState(q, 13, 10, 2)) == kMaxSignal;
+      stable &= lkWireStrength(q, 2, 10, 2) == kMaxSignal && lkWireStrength(q, 6, 10, 2) == kMaxSignal &&
+                lkWireStrength(q, 13, 10, 2) == kMaxSignal;
     }
-    check(stable && stValue(viewState(q, 10, 10, 2)) == 0,
+    check(stable && lkWireStrength(q, 10, 10, 2) == 0,
           "LED BELOW: cached flood stays powered without feedback; opposite colour stays dark");
     p(2, 11, kAir); p(6, 11, kAir); s.tick(q, 0, 0, 4, none);
-    check(stValue(viewState(q, 2, 10, 2)) == 0 && stValue(viewState(q, 6, 10, 2)) == 0,
+    check(lkWireStrength(q, 2, 10, 2) == 0 && lkWireStrength(q, 6, 10, 2) == 0,
           "LED BELOW: removing floating LEDs clears their lower wires");
   }
   // Exercise the real sim-thread dirty flush: active signal cells bypass view culling,
@@ -447,9 +460,9 @@ int runSignalSelfTest() {
   put(2, y, 8, kAir);  // open again
   run(2);
   check(viewState(w, 9, y + 1, 8) == 1, "after re-opening gap: lamp back on");
-  check(viewState(w, 2, y + 1, 12) == 63, "wire climbs a staircase (63 one block up)");
+  check(dview(w, 2, y + 1, 12) == 63, "wire climbs a staircase (63 one block up)");
   check(viewState(w, 2, y + 1, 14) == 0, "staircase cut by a block above the lower wire");
-  check(viewState(w, 2, y + 1, 16) == 63, "staircase through glass: glass above the lower wire does not cut the climb (63 one block up)");
+  check(dview(w, 2, y + 1, 16) == 63, "staircase through glass: glass above the lower wire does not cut the climb (63 one block up)");
   put(10, y, 0, kAir);
   run(1);
   check(viewState(w, 11, y, 0) == 0, "breaking the last wire turns the lamp off");
@@ -462,7 +475,7 @@ int runSignalSelfTest() {
   run(3);
   check(viewState(w, 1, y, 18) == 0, "red torch does not power blue wire");
   check(viewState(w, 6, y, 22) == 0, "blue torch does not power red wire");
-  check(viewState(w, 1, y, 20) == 64 && viewState(w, 2, y, 20) == 63, "blue torch powers blue wire (64, 63)");
+  check(dview(w, 1, y, 20) == 64 && dview(w, 2, y, 20) == 63, "blue torch powers blue wire (64, 63)");
   check(viewState(w, 3, y, 20) == 1, "lamp lit by blue wire");
   check(viewState(w, 12, y + 1, 24) == 0, "blue wire powering a block turns the red torch on it off");
   // F) torch powers the solid block above it; that block emits colourless power.
@@ -1468,7 +1481,7 @@ int runSignalSelfTest() {
     for (const Run& r : runs) {
       const int yy = y + 3 * ri++;
       for (int i = 1; i <= 66; ++i) {
-        const int want = std::max(0, 65 - i), got = stValue(viewState(tw, r.x0 + r.dx * i, yy, r.z0 + r.dz * i));
+        const int want = std::max(0, 65 - i), got = dview(tw, r.x0 + r.dx * i, yy, r.z0 + r.dz * i);
         if (got != want && ok) { ok = false; firstBad = ri; badAt = i; badGot = got; }
       }
     }
@@ -1496,7 +1509,7 @@ int runSignalSelfTest() {
     for (const Run& r : runs) {
       const int yy = y + 3 * ri++;
       for (int i = 1; i <= 66; ++i) {
-        const int want = std::max(0, 65 - i), got = stValue(viewState(tw, r.x0 + r.dx * i, yy, r.z0 + r.dz * i));
+        const int want = std::max(0, 65 - i), got = dview(tw, r.x0 + r.dx * i, yy, r.z0 + r.dz * i);
         if (got != want && ok2) { ok2 = false; std::printf("  [info] trace border edit run %d: cell %d reads %d, wants %d\n", ri, i, got, want); }
       }
     }
@@ -1514,7 +1527,7 @@ int runSignalSelfTest() {
     cSignalSim cs;
     cs.scan(cw);
     for (int i = 0; i < 8; ++i) cs.tick(cw, 0, 0, 100, [](int, int, int) {});
-    auto val = [&](int x) { return stValue(viewState(cw, x, yy, 2)); };
+    auto val = [&](int x) { return dview(cw, x, yy, 2); };
     // torch@x1; wire@x2=64, so xn = 64-(n-2). x15=51, x16=50, x17=49, x30=36.
     const bool before = val(15) == 51 && val(16) == 50 && val(17) == 49;
     auto put = [&](int x, BlockId id) { cw.set(x, yy, 2, id); cs.onBlockChanged(x, yy, 2, id); };
@@ -1540,7 +1553,7 @@ int runSignalSelfTest() {
     cSignalSim rs;
     rs.scan(rw);
     for (int i = 0; i < 60; ++i) rs.tick(rw, 1, 5, 100, [](int, int, int) {});
-    auto v = [&](int x, int z) { return stValue(viewState(rw, x, ry, z)); };
+    auto v = [&](int x, int z) { return dview(rw, x, ry, z); };
     std::printf("  [info] repeator seam: E run x16=%d x17=%d x22=%d | W run x15=%d x14=%d x9=%d\n", v(16, 88), v(17, 88), v(22, 88), v(15, 92), v(14, 92), v(9, 92));
     check(v(16, 88) > 0 && v(17, 88) == v(16, 88) - 1 && v(22, 88) == v(16, 88) - 6,
           "trace seam 15|16: a Repeator at local x 15 drives blue Trace across the seam, decaying 1 per cell (+X)");
@@ -1577,7 +1590,7 @@ int runSignalSelfTest() {
           "via: a red via stack carries the wire up losslessly (64 bottom -> 64 top)");
     check(stValue(viewState(vw, 3, y + 4, 1)) == 0 && stValue(viewState(vw, 3, y + 2, 1)) == 0,
           "via: a blue via standing against a lit red via stays dark (no sideways links)");
-    check(stValue(viewState(vw, 6, y + 1, 3)) == 63 && stValue(viewState(vw, 6, y + 1, 5)) == 63,
+    check(dview(vw, 6, y + 1, 3) == 63 && dview(vw, 6, y + 1, 5) == 63,
           "glass: glass over a wire does NOT block the stair climb -- the climb passes through it (JD 2026-11-08)");
     check(stValue(viewState(vw, 6, y + 1, 7)) == 0,
           "stairs: silicon over a wire still cuts the climb (solid + opaque, JD 2026-11-08)");
@@ -1701,22 +1714,22 @@ int runSignalSelfTest() {
       // Up: torch -> A (floor) -> C on top of the step block. Down: torch on the step -> A.
       const ChunkMap up = fixture([&](ChunkMap& m) { m.set(2, Y, 4, kRedTorch); m.set(3, Y, 4, kRedTrace); m.set(4, Y, 4, sc.b); m.set(4, Y + 1, 4, kRedTrace); m.set(5, Y + 1, 4, kRedTrace); });
       const ChunkMap dn = fixture([&](ChunkMap& m) { m.set(4, Y, 4, sc.b); m.set(5, Y, 4, kWaferSilicon); m.set(6, Y + 1, 4, kRedTorch); m.set(5, Y + 1, 4, kRedTrace); m.set(4, Y + 1, 4, kRedTrace); m.set(3, Y, 4, kRedTrace); });
-      const bool upOk = val(up, 4, Y + 1, 4) == 63 && val(up, 5, Y + 1, 4) == 62, dnOk = val(dn, 3, Y, 4) == 62;
+      const bool upOk = dview(up, 4, Y + 1, 4) == 63 && dview(up, 5, Y + 1, 4) == 62, dnOk = dview(dn, 3, Y, 4) == 62;
       // Cut: the same climb with the block placed over the lower wire instead (blocks the stair if it cuts).
       const ChunkMap cut = fixture([&](ChunkMap& m) { m.set(2, Y, 4, kRedTorch); m.set(3, Y, 4, kRedTrace); m.set(3, Y + 1, 4, sc.b); m.set(4, Y, 4, kWaferSilicon); m.set(4, Y + 1, 4, kRedTrace); });
-      const bool cutOk = sc.cuts ? val(cut, 4, Y + 1, 4) == 0 : val(cut, 4, Y + 1, 4) == 63;
+      const bool cutOk = sc.cuts ? dview(cut, 4, Y + 1, 4) == 0 : dview(cut, 4, Y + 1, 4) == 63;
       const bool predOk = cutsWireClimb(sc.b) == sc.cuts;  // the derived rule itself, pinned per material
-      std::printf("  stairs over %-13s: up %d/%d down %d | block over the lower wire -> upper %d (%s)\n", sc.name, val(up, 4, Y + 1, 4),
-                  val(up, 5, Y + 1, 4), val(dn, 3, Y, 4), val(cut, 4, Y + 1, 4), sc.cuts ? "should cut" : "should pass");
+      std::printf("  stairs over %-13s: up %d/%d down %d | block over the lower wire -> upper %d (%s)\n", sc.name, dview(up, 4, Y + 1, 4),
+                  dview(up, 5, Y + 1, 4), dview(dn, 3, Y, 4), dview(cut, 4, Y + 1, 4), sc.cuts ? "should cut" : "should pass");
       stairBad += !(upOk && dnOk); cutBad += !(cutOk && predOk);
     }
     {  // Both colours climb through glass (JD decision (a) + ruling 2): blue up a
        // glass step, and blue up past glass over the lower wire.
       const ChunkMap bup = fixture([&](ChunkMap& m) { m.set(2, Y, 6, kBlueTorch); m.set(3, Y, 6, kBlueTrace); m.set(4, Y, 6, kGlass); m.set(4, Y + 1, 6, kBlueTrace); m.set(5, Y + 1, 6, kBlueTrace); });
       const ChunkMap bcut = fixture([&](ChunkMap& m) { m.set(2, Y, 6, kBlueTorch); m.set(3, Y, 6, kBlueTrace); m.set(3, Y + 1, 6, kGlass); m.set(4, Y, 6, kWaferSilicon); m.set(4, Y + 1, 6, kBlueTrace); });
-      const bool blueOk = val(bup, 4, Y + 1, 6) == 63 && val(bup, 5, Y + 1, 6) == 62 && val(bcut, 4, Y + 1, 6) == 63;
+      const bool blueOk = dview(bup, 4, Y + 1, 6) == 63 && dview(bup, 5, Y + 1, 6) == 62 && dview(bcut, 4, Y + 1, 6) == 63;
       std::printf("  blue stairs over glass: up %d/%d | glass over the lower wire -> upper %d (should pass)\n",
-                  val(bup, 4, Y + 1, 6), val(bup, 5, Y + 1, 6), val(bcut, 4, Y + 1, 6));
+                  dview(bup, 4, Y + 1, 6), dview(bup, 5, Y + 1, 6), dview(bcut, 4, Y + 1, 6));
       cutBad += !blueOk;
     }
     check(stairBad == 0, "wire stairs: climb onto / descend from silicon, glass, frosted glass, ceramic, slab, substrate, insulator, leaves and ramp steps (1 per block, symmetric)");
@@ -1725,7 +1738,7 @@ int runSignalSelfTest() {
     const ChunkMap ceil = fixture([&](ChunkMap& m) {
       for (int x = 2; x <= 6; ++x) { m.set(x, Y + 3, 6, kGlass); m.set(x, Y + 2, 6, x == 2 ? kRedTorch : kRedTrace); }
     });
-    check(val(ceil, 3, Y + 2, 6) == 64 && val(ceil, 6, Y + 2, 6) == 61, "ceiling wire: hangs under glass and carries the signal (64 -> 61 over 4)");
+    check(dview(ceil, 3, Y + 2, 6) == 64 && dview(ceil, 6, Y + 2, 6) == 61, "ceiling wire: hangs under glass and carries the signal (64 -> 61 over 4)");
     {  // 2026-11-08 (wire job Phases 0/2): the shared link derivation, read directly.
        // Lower wire A at (3,Y,8) climbs onto a silicon step at (4,Y,8) to wire C
        // at (4,Y+1,8): A reads the stair as UP only, C reads it as DOWN only.
@@ -1761,10 +1774,10 @@ int runSignalSelfTest() {
       for (int x = 3; x <= 6; ++x) m.set(x, Y, 10, kRedTrace);
       cSignalSim s; s.scan(m);
       for (int t = 0; t < 4; ++t) s.tick(m, 0, 0, 100, [](int, int, int) {});
-      const int runAt4 = val(m, 4, Y, 10), runAt6 = val(m, 6, Y, 10);
+      const int runAt4 = dview(m, 4, Y, 10), runAt6 = dview(m, 6, Y, 10);
       m.set(4, Y, 11, kRedTrace); s.onBlockChanged(4, Y, 11, kRedTrace);
       s.tick(m, 0, 0, 100, [](int, int, int) {});
-      check(runAt4 == 63 && val(m, 4, Y, 11) == runAt4 - 1 && val(m, 6, Y, 10) == runAt6,
+      check(runAt4 == 63 && dview(m, 4, Y, 11) == runAt4 - 1 && dview(m, 6, Y, 10) == runAt6,
             "redirection notifies: a spur added beside a lit run lights next tick, run strengths unchanged");
     }
     // Vias: lossless climb, no sideways link, colours isolated; red / blue traces side by side never link.
@@ -1775,10 +1788,10 @@ int runSignalSelfTest() {
       m.set(4, Y + 4, 8, kGlass); m.set(4, Y + 5, 8, kRedTrace);  // beside the via: must stay dark
       m.set(3, Y, 9, kBlueTrace); m.set(4, Y, 9, kBlueTrace);     // blue next to the red trace / torch
     });
-    const bool viaOk = val(via, 3, Y + 9, 8) == val(via, 3, Y, 8) && val(via, 4, Y + 9, 8) == val(via, 3, Y, 8) - 1 && val(via, 4, Y + 5, 8) == 0 &&
-                       val(via, 3, Y, 9) == 0 && val(via, 4, Y, 9) == 0;
-    std::printf("  via: bottom %d top %d after-top %d beside %d | blue beside red %d\n", val(via, 3, Y, 8), val(via, 3, Y + 9, 8), val(via, 4, Y + 9, 8),
-                val(via, 4, Y + 5, 8), val(via, 3, Y, 9));
+    const bool viaOk = dview(via, 3, Y + 9, 8) == dview(via, 3, Y, 8) && dview(via, 4, Y + 9, 8) == dview(via, 3, Y, 8) - 1 && dview(via, 4, Y + 5, 8) == 0 &&
+                       dview(via, 3, Y, 9) == 0 && dview(via, 4, Y, 9) == 0;
+    std::printf("  via: bottom %d top %d after-top %d beside %d | blue beside red %d\n", dview(via, 3, Y, 8), dview(via, 3, Y + 9, 8), dview(via, 4, Y + 9, 8),
+                dview(via, 4, Y + 5, 8), dview(via, 3, Y, 9));
     check(viaOk, "via: 8-high climb is lossless, nothing links to its side, blue never picks up red");
     // Repeator through a block: drives the silicon block in front (powerable) and the wire on top of it.
     const ChunkMap rep = fixture([&](ChunkMap& m) {
@@ -1937,8 +1950,8 @@ int runSignalSelfTest() {
         w.set(4, Y, 4, kRedirector); w.setState(4, Y, 4, makeState(0, 1));  // unsplit, out east
         w.set(5, Y, 4, redIn ? kBlueTrace : kRedTrace); w.set(6, Y, 4, redIn ? kBlueTrace : kRedTrace);
       });
-      std::printf("  redirector %s -> %s: out trace %d, next %d\n", redIn ? "red" : "blue", redIn ? "blue" : "red", int(stValue(m->getState(5, Y, 4))), int(stValue(m->getState(6, Y, 4))));
-      check(stValue(m->getState(5, Y, 4)) > 0 && stValue(m->getState(6, Y, 4)) > 0,
+      std::printf("  redirector %s -> %s: out trace %d, next %d\n", redIn ? "red" : "blue", redIn ? "blue" : "red", int(lkWireStrength(*m, 5, Y, 4)), int(lkWireStrength(*m, 6, Y, 4)));
+      check(lkWireStrength(*m, 5, Y, 4) > 0 && lkWireStrength(*m, 6, Y, 4) > 0,
             redIn ? "redirector transfers red Trace in -> blue Trace out (colourless output)" : "redirector transfers blue Trace in -> red Trace out (colourless output)");
     }
     {  // Split lanes: red lane front east into blue Trace (cross-colour), blue lane front north into red Trace.
@@ -1947,7 +1960,7 @@ int runSignalSelfTest() {
         w.set(4, Y, 8, kRedirector); w.setState(4, Y, 8, makeState(0, 1, 4 | 0));  // red lane -> E, blue lane -> N
         w.set(5, Y, 8, kBlueTrace); w.set(4, Y, 7, kRedTrace);
       });
-      check(stValue(m->getState(5, Y, 8)) > 0 && stValue(m->getState(4, Y, 7)) == 0, "split redirector: red lane out its front into blue Trace; idle blue lane stays dark");
+      check(lkWireStrength(*m, 5, Y, 8) > 0 && lkWireStrength(*m, 4, Y, 7) == 0, "split redirector: red lane out its front into blue Trace; idle blue lane stays dark");
     }
     {  // Colourless Catchor input feeds both split lanes (documented): both fronts flash.
       int north = 0, south = 0;
@@ -2024,6 +2037,8 @@ int runSignalSelfTest() {
     int floating = 0;
     for (int z = 0; z < 48; ++z) for (int x = 0; x < 48; ++x) for (int yy = 50; yy < 80; ++yy)
       if (isFlatWire(full.get(x, yy, z)) && !wireSupported(full, x, yy, z)) ++floating;
+    if (wrongFull) for (int i2 = 0; i2 < 4; ++i2)
+      std::printf("  [info] sawtooth px(%d,0): want colour %d, lamp shows %d\n", i2 * 5, std::clamp(patternColor("circles", W, i2 * 5, 0), 1, kMaxSignal - kSawtoothRun), lampAt(full, i2 * 5, 0));
     std::printf("  sawtooth %dx%d: %d wrong colours, %d cross-talk cells, %d floating\n", W, Rr, wrongFull, crosstalk, floating);
     check(wrongFull == 0 && crosstalk == 0 && floating == 0,
           "sawtooth wall: red / blue wires packed side by side, every pixel independent (single-pixel drive lights only it), pattern colours exact");
@@ -2297,6 +2312,7 @@ int runSignalSelfTest() {
     auto qput = [&](int x, int z, BlockId b) { q.set(x, qy, z, b); qs.onBlockChanged(x, qy, z, b); };
     auto qrun = [&](int n) { for (int i = 0; i < n; ++i) qs.tick(q, 0, 0, 100, [](int, int, int) {}); };
     auto qval = [&](int x, int z) { return stValue(viewState(q, x, qy, z)); };
+    auto qd = [&](int x, int z) { return dview(q, x, qy, z); };  // 8-bit Trace: 1-per-block decay view
     // A1/A2: parallel adjacent runs, one colour driven at a time, plus a wire of the other
     // colour touching the driving torch itself.
     qput(0, 0, kRedTorch); qput(0, 1, kBlueTrace);
@@ -2306,11 +2322,11 @@ int runSignalSelfTest() {
     qrun(3);
     bool blueDark = qval(0, 1) == 0;
     for (int x = 1; x <= 10; ++x) blueDark &= qval(x, 1) == 0;
-    check(qval(1, 0) == 64 && qval(10, 0) == 55 && blueDark,
+    check(qd(1, 0) == 64 && qd(10, 0) == 55 && blueDark,
           "TRACE-A1 isolation: red run at 64..55 beside blue run - every blue cell stays 0 (incl. beside the red torch)");
     bool redDark = qval(0, 4) == 0;
     for (int x = 1; x <= 10; ++x) redDark &= qval(x, 4) == 0;
-    check(qval(1, 5) == 64 && qval(10, 5) == 55 && redDark,
+    check(qd(1, 5) == 64 && qd(10, 5) == 55 && redDark,
           "TRACE-A2 isolation: blue run at 64..55 beside red run - every red cell stays 0 (incl. beside the blue torch)");
     // B: exact decay at measured distances on both colours (strength = 65 - distance in blocks).
     qput(0, 8, kRedTorch);
@@ -2318,9 +2334,9 @@ int runSignalSelfTest() {
     qput(0, 10, kBlueTorch);
     for (int x = 1; x <= 40; ++x) qput(x, 10, kBlueTrace);
     qrun(3);
-    check(qval(1, 8) == 64 && qval(2, 8) == 63 && qval(5, 8) == 60 && qval(10, 8) == 55 && qval(33, 8) == 32 && qval(40, 8) == 25,
+    check(qd(1, 8) == 64 && qd(2, 8) == 63 && qd(5, 8) == 60 && qd(10, 8) == 55 && qd(33, 8) == 32 && qd(40, 8) == 25,
           "TRACE-B1 decay: red run is exactly 64@1, 63@2, 60@5, 55@10, 32@33, 25@40 (1 per block, no more, no less)");
-    check(qval(1, 10) == 64 && qval(2, 10) == 63 && qval(5, 10) == 60 && qval(33, 10) == 32 && qval(40, 10) == 25,
+    check(qd(1, 10) == 64 && qd(2, 10) == 63 && qd(5, 10) == 60 && qd(33, 10) == 32 && qd(40, 10) == 25,
           "TRACE-B2 decay: blue run decays identically (64@1, 63@2, 60@5, 32@33, 25@40)");
     // C: torch -> wire -> lamp round trip, both colours; source strength is exactly 64, never more.
     qput(0, 12, kRedTorch);
@@ -2354,6 +2370,7 @@ int runSignalSelfTest() {
       void put(int x, int z, BlockId b, CellState st = 0) { m.set(x, y, z, b); m.setState(x, y, z, st); s.onBlockChanged(x, y, z, b); }
       void run(int n) { for (int i = 0; i < n; ++i) s.tick(m, 0, 0, 100, [](int, int, int) {}); }
       int v(int x, int z) const { return stValue(viewState(m, x, y, z)); }
+      int lv(int x, int z) const { if constexpr (kSignalU8) return int(m.getSignal(x, y, z)); else return stValue(viewState(m, x, y, z)); }  // exact level / tick count (plane flag on)
       int aux(int x, int z) const { return stAux(viewState(m, x, y, z)); }
       void use(int x, int z, bool alt = false) { s.use(m, x, y, z, [](int, int, int) {}, alt); }
     };
@@ -2361,7 +2378,7 @@ int runSignalSelfTest() {
     {
       // Timer Buffer alone (loop, step 1, reload 16): 16 -> 0 then reload; period 17 ticks.
       Rig r; r.put(5, 5, kTimerBuffer, makeState(0, RN));
-      std::vector<int> seq; for (int i = 0; i < 40; ++i) { r.run(1); seq.push_back(r.v(5, 5)); }
+      std::vector<int> seq; for (int i = 0; i < 40; ++i) { r.run(1); seq.push_back(r.lv(5, 5)); }
       bool periodic = true; for (int i = 17; i < 40; ++i) periodic = periodic && seq[i] == seq[i - 17];
       bool down = true; for (int i = 1; i < 17; ++i) down = down && seq[i] == 16 - i;
       check(seq[0] == 16 && down && periodic, "ROADMAP-7 timer buffer: loop mode counts 16 -> 0 then reloads, period 17 ticks");
@@ -2373,17 +2390,17 @@ int runSignalSelfTest() {
       r.run(60);
       check(r.v(5, 5) == 0 && !stOn(r.m.getState(5, 5, r.y)), "ROADMAP-7 timer buffer: once mode stops at 0 (no reload)");
       r.use(5, 5, true);
-      check(r.v(5, 5) == 17, "ROADMAP-7 timer buffer: sneak+use steps reload 16 -> 17 and reloads");
+      check(r.v(5, 5) == shadeOf(17), "ROADMAP-7 timer buffer: sneak+use steps reload 16 -> 17 and reloads");
       r.run(17);
       check(r.v(5, 5) == 0, "ROADMAP-7 timer buffer: once mode counts 17 down to 0 in 17 ticks");
       // Repower: torch + trace behind it (back = south, facing N).
       r.put(5, 7, kRedTorch); r.put(5, 6, kRedTrace);
       r.run(5);
-      check(r.v(5, 5) == 17, "ROADMAP-7 timer buffer: powered back holds it at the reload value (repower)");
+      check(r.lv(5, 5) == 17, "ROADMAP-7 timer buffer: powered back holds it at the reload value (repower)");
       r.put(5, 7, kAir);
       r.run(3);
-      const int a = r.v(5, 5); r.run(5);
-      check(a < 17 && a > 0 && r.v(5, 5) == a - 5, "ROADMAP-7 timer buffer: released, it counts down again one step a tick");
+      const int a = r.lv(5, 5); r.run(5);
+      check(a < 17 && a > 0 && r.lv(5, 5) == a - 5, "ROADMAP-7 timer buffer: released, it counts down again one step a tick");
       r.run(40);
       check(r.v(5, 5) == 0, "ROADMAP-7 timer buffer: and stops at 0 again in once mode");
     }
@@ -2398,7 +2415,7 @@ int runSignalSelfTest() {
       bool follows = true;
       // PlayM (JD 2026-11-01, same tick): the read now sees THIS tick's count; with LL_SAME_TICK=0 it is one tick behind.
       const bool sameT = cSignalSim::envSameTick();
-      for (int i = 0; i < 40; ++i) { const int before = r.v(4, 5); r.run(1); follows = follows && r.v(5, 5) == (sameT ? r.v(4, 5) : before); }
+      for (int i = 0; i < 40; ++i) { const int before = r.lv(4, 5); r.run(1); follows = follows && r.lv(5, 5) == lkTimerOutLevel(sameT ? r.lv(4, 5) : before); }
       check(follows, sameT ? "ROADMAP-7 thresholdor: read mode outputs the timer buffer count (same tick)"
                            : "ROADMAP-7 thresholdor: read mode outputs the timer buffer count (LL_SAME_TICK=0: one tick behind)");
       r.use(5, 5);  // subtract mode, still reading
@@ -2431,7 +2448,7 @@ int runSignalSelfTest() {
       // 32 ticks = 1 s. A read-mode Thresholdor turns it into a clock: off for 2 ticks per second.
       Rig r; r.put(4, 5, kTimerBuffer, makeState(0, RN)); r.put(5, 5, kThresholdor, makeState(0, RE, 2)); r.put(6, 5, kRedTrace);
       r.use(4, 5);  // step 2
-      for (int k = 0; k < 63; ++k) r.use(4, 5, true);  // reload 16 -> 64 -> wraps 1 .. 15
+      for (int k = 0; k < (kSignalU8 ? 254 : 63); ++k) r.use(4, 5, true);  // reload 16 -> 64 -> wraps 1 .. 15
       r.run(70);
       std::vector<int> offs; for (int t = 0; t < 130; ++t) { r.run(1); if (r.v(5, 5) == 0) offs.push_back(t); }
       bool every32 = offs.size() >= 6; for (size_t i = 2; i < offs.size(); ++i) every32 = every32 && offs[i] - offs[i - 2] == 32;
@@ -2608,7 +2625,7 @@ int runSignalSelfTest() {
           const int rx[4] = {ox + 2, ox + 4, ox + 2, ox}, rz[4] = {oz, oz + 2, oz + 4, oz + 2}, rf[4] = {1, 2, 3, 0};
           for (int i = 0; i < 4; ++i) pf3(rx[i], rz[i], kRepeator, rf[i]);
           t3();
-          w3.setState(ox + 1, y, oz, CellState(64)); s3.invalidateNetwork(); t3();
+          driveWire(w3, ox + 1, y, oz, 64); s3.invalidateNetwork(); t3();
           for (int t = 0; t < 40 + phase; ++t) t3();  // settle, then swap at this phase
           if (mode < 0) {} else if (mode == 0) { p3(rx[pos], rz[pos], kAir); t3(); pf3(rx[pos], rz[pos], kRepeator, rf[pos]); }
           else pf3(rx[pos], rz[pos], kRepeator, rf[pos]);
@@ -2657,7 +2674,7 @@ int runSignalSelfTest() {
             for (int i = 0; i < 4; ++i) { s3.use(w3, rx[i], y, rz[i], none); for (int k = 0; k < (delay + 3) % 4; ++k) s3.use(w3, rx[i], y, rz[i], none); }  // fresh = idx 0 after first use? normalise below
             for (int i = 0; i < 4; ++i) for (int g = 0; g < repeator::kSettings && repeator::delayIndex(viewState(w3, rx[i], y, rz[i])) != delay; ++g) s3.use(w3, rx[i], y, rz[i], none);
             t3();
-            w3.setState(ox + 1, y, oz, CellState(64)); s3.invalidateNetwork(); t3();
+            driveWire(w3, ox + 1, y, oz, 64); s3.invalidateNetwork(); t3();
             for (int t = 0; t < 2 * period + phase; ++t) t3();
             switch (ev) {
               case 0: p3(ox + 1, oz - 1, kLamp); break;                         // add a reader beside the ring
@@ -2714,7 +2731,7 @@ int runSignalSelfTest() {
             t3();
             for (int i = 0; i < 4; ++i) for (int g = 0; g < repeator::kSettings && repeator::delayIndex(viewState(w3, rx[i], y, rz[i])) != delay; ++g) s3.use(w3, rx[i], y, rz[i], none);
             t3();
-            w3.setState(ox + 1, y, oz, CellState(64)); s3.invalidateNetwork(); t3();
+            driveWire(w3, ox + 1, y, oz, 64); s3.invalidateNetwork(); t3();
             for (int t = 0; t < 2 * period + phase; ++t) t3();
             int newPeriod = period;
             if (!test) {
@@ -2765,7 +2782,7 @@ int runSignalSelfTest() {
         ComponentInputs in; in.side[size_t(dirBack(f))] = b; in.side[size_t(dirLeft(f))] = l; in.side[size_t(dirRight(f))] = r;
         ComponentMemory m{}; return fb->tick(in, makeState(0, f), m).out;
       };
-      ok = run(10, 20, 0) == 30 && run(10, 0, 20) == 30 && run(40, 40, 0) == 64 && run(0, 0, 0) == 0 && run(5, 0, 0) == 5 && run(0, 7, 0) == 7;
+      ok = run(10, 20, 0) == 30 && run(10, 0, 20) == 30 && run(40, 40, 0) == std::min(80, int(kMaxSignal)) && run(200, 100, 0) == kMaxSignal && run(0, 0, 0) == 0 && run(5, 0, 0) == 5 && run(0, 7, 0) == 7;
     }
     check(ok, "FUSOR: front = min(64, back + side) for all 4 facings");
   }  {  // Randor (JD 2026-10-31): range bounds, reroll on a rising clock only, held output, determinism
@@ -2779,15 +2796,15 @@ int runSignalSelfTest() {
       };
       bool bounds = true, cover = true;
       for (int n : {0, 1, 2, 7, 33, 64, 100}) {
-        const int hi = std::clamp(n, std::max(randor::kLow, 1), 64);
+        const int hi = std::clamp(n, std::max(randor::kLow, 1), int(kMaxSignal));
         ComponentMemory m{}; CellState st = makeState(0, f);
-        std::vector<int> seen(65, 0);
+        std::vector<int> seen(size_t(kMaxSignal) + 1, 0);
         for (int i = 0; i < 4000; ++i) {
           run(n, 64, randor::rollSeed(1234, 77, uint64_t(i)), m, st);
           const int v = run(n, 0, 0, m, st);
           if (v < randor::kLow || v > hi) bounds = false;
-          if (v >= 0 && v <= 64) seen[size_t(v)] = 1;
-          if (stValue(st) != hi) bounds = false;  // readout = the range N
+          if (v >= 0 && v <= kMaxSignal) seen[size_t(v)] = 1;
+          if (stValue(st) != shadeOf(hi)) bounds = false;  // readout = the range N
         }
         for (int v = std::max(randor::kLow, 1); v <= hi; ++v) cover = cover && seen[size_t(v)];
       }
@@ -2931,14 +2948,14 @@ int runSignalSelfTest() {
           roleOf(blockRegistry().def(kDialor)) == SimRole::Dialor &&
           (blockRegistry().def(kDialor).flags & kInteractive) != 0,
           "DIALOR: lithokraft:dialor registered with its behaviour, role, and use-cycle flag");
-    check(kMaxSignal == 64, "DIALOR: engine signal range already carries 1 through 64 (0 is no signal); no width extension");
+    check(kSetPointMax == 64 && kMaxSignal >= kSetPointMax, "DIALOR: engine signal range already carries 1 through 64 (0 is no signal); no width extension");
 
     bool levels = db != nullptr;
-    for (int v = 1; levels && v <= kMaxSignal; ++v) {
+    for (int v = 1; levels && v <= kSetPointMax; ++v) {
       ComponentInputs in;
       ComponentMemory mem{};
       const ComponentStep k = db->tick(in, makeState(v, 0), mem);
-      levels = k.out == v && stValue(k.state) == v && stOn(k.state);
+      levels = k.out == lkSetPointLevel(v) && stValue(k.state) == v && stOn(k.state);
     }
     check(levels, "DIALOR: top dial 1 through 64 outputs that strength when the back is off");
 
@@ -2961,7 +2978,7 @@ int runSignalSelfTest() {
       in.top = 40;
       ComponentMemory mem{};
       const ComponentStep k = db->tick(in, makeState(23, f), mem);
-      indep = k.out == 23 && stValue(k.state) == 23 && stOn(k.state);
+      indep = k.out == lkSetPointLevel(23) && stValue(k.state) == 23 && stOn(k.state);
     }
     check(indep, "DIALOR: output is the configured dial, not an incoming signal; east/west/front/top are inert");
 
@@ -2985,7 +3002,7 @@ int runSignalSelfTest() {
       ComponentMemory mem{};
       const ComponentStep k = db->tick(in, makeState(32, f), mem);
       mem.out = uint8_t(k.out);
-      faces = k.out == 32 && db->emitToward(f, k.state, mem) == 32 &&
+      faces = k.out == lkSetPointLevel(32) && db->emitToward(f, k.state, mem) == lkSetPointLevel(32) &&
               db->emitToward(dirBack(f), k.state, mem) == 0 &&
               db->emitToward(dirLeft(f), k.state, mem) == 0 &&
               db->emitToward(dirRight(f), k.state, mem) == 0;
@@ -2997,7 +3014,7 @@ int runSignalSelfTest() {
       ComponentMemory mem{};
       const ComponentStep k = db ? db->tick(in, makeState(64, 0), mem) : ComponentStep{};
       mem.out = uint8_t(k.out);
-      check(db && k.out == 64 && db->emitToward(0, k.state, mem) == 64 && kMaxSignal == 64,
+      check(db && k.out == lkSetPointLevel(64) && db->emitToward(0, k.state, mem) == lkSetPointLevel(64) && lkSetPointLevel(64) == kMaxSignal,
             "DIALOR: engine carries a 64-level signal (strength 64, not capped at 15)");
     }
 
@@ -3014,7 +3031,7 @@ int runSignalSelfTest() {
       ComponentMemory mem{};
       CellState st = makeState(0, 0, 0, false);
       bool cycle = true;
-      for (int v = 0; v <= kMaxSignal; ++v) {
+      for (int v = 0; v <= kSetPointMax; ++v) {
         cycle = cycle && stValue(st) == v;
         const auto n = db->use(st, mem);
         cycle = cycle && n.has_value();
@@ -3026,10 +3043,10 @@ int runSignalSelfTest() {
       st = makeState(0, 0, 0, false);
       auto a = db->useAlt(st, mem);
       const auto a1 = db->useAlt(makeState(1, 0, 0, true), mem);
-      check(a && stValue(*a) == kMaxSignal && a1 && stValue(*a1) == 0, "DIALOR (C9): useAlt() (-1) steps backward 1 -> 0 and wraps 0 -> 64");
-      st = makeState(kMaxSignal, 0, 0, true);
+      check(a && stValue(*a) == kSetPointMax && a1 && stValue(*a1) == 0, "DIALOR (C9): useAlt() (-1) steps backward 1 -> 0 and wraps 0 -> 64");
+      st = makeState(kSetPointMax, 0, 0, true);
       a = db->useAlt(st, mem);
-      check(a && stValue(*a) == kMaxSignal - 1, "DIALOR: useAlt() steps 64 -> 63");
+      check(a && stValue(*a) == kSetPointMax - 1, "DIALOR: useAlt() steps 64 -> 63");
     }
 
     check(cComponentModels::instance().find("dialor_v01") && cComponentModels::instance().find("dialor_v32") &&
@@ -3037,7 +3054,7 @@ int runSignalSelfTest() {
           "DIALOR: concept C models dialor_v01/v32/v64 load (dial on top)");
     {  // B9 (JD 2026-11-11 A9 playtest): the strength must RENDER on the block, and Alt + wheel sets it.
       bool look = true;
-      for (int v = 0; v <= kMaxSignal; ++v)
+      for (int v = 0; v <= kSetPointMax; ++v)
         for (bool on : {true, false}) {
           const DialorTopLook dl = dialorTopLook(makeState(v, v & 3, 0, on));
           const std::string want = v <= 16 ? "v01" : v <= 48 ? "v32" : "v64";
@@ -3134,10 +3151,10 @@ int runSignalSelfTest() {
       const int s0 = dval();
       const int up1 = alt(1), up2 = alt(1), dn1 = alt(63), dn2 = alt(63), wrapDn = alt(63), wrapUp = alt(1);
       std::printf("  alt-wheel dialor: %d -> up %d, up %d, down %d, down %d, down %d, up %d\n", s0, up1, up2, dn1, dn2, wrapDn, wrapUp);
-      check(s0 == 0 && up1 == 1 && up2 == 2 && dn1 == 1 && dn2 == 0 && wrapDn == kMaxSignal && wrapUp == 0,
+      check(s0 == 0 && up1 == 1 && up2 == 2 && dn1 == 1 && dn2 == 0 && wrapDn == kSetPointMax && wrapUp == 0,
             "DIALOR ALT-SCROLL (C9): a newly placed Dialor selects 0; Alt + wheel up = +1, down = -1 (one step each); wraps 0 <-> 64");
       const int clickAlt = alt(0);
-      check(clickAlt == kMaxSignal, "DIALOR ALT-SCROLL (C9): Alt + click keeps its one useAlt() step (0 -> 64)");
+      check(clickAlt == kSetPointMax, "DIALOR ALT-SCROLL (C9): Alt + click keeps its one useAlt() step (0 -> 64)");
       {  // C9: a live Dialor at 0 drives nothing; one step up drives 1 (no blank gap).
         cSignalSim zs;
         ChunkMap zw;
@@ -3314,7 +3331,7 @@ int runSignalSelfTest() {
           ComponentMemory m{};
           CellState st = makeState(0, 0);
           const ComponentStep k = runB(in, st, m, kSettle);
-          andAll = k.out == (a & b) && stValue(k.state) == (a & b) && stOn(k.state) == ((a & b) > 0) && stFacing(k.state) == 0;
+          andAll = k.out == (a & b) && stValue(k.state) == shadeOf(a & b) && stOn(k.state) == ((a & b) > 0) && stFacing(k.state) == 0;
         }
       check(andAll, "BITOR: control 0 is AND -- every pair of strengths 0..64 on west / east gives west & east out (bit places 1..64)");
       ComponentInputs ex;
@@ -3340,34 +3357,36 @@ int runSignalSelfTest() {
         fac = fac && s.out == (63 & 21) && runB(sw, fs2, m2, kSettle).out == s.out && stFacing(s.state) == f;
       }
       check(fac, "BITOR: each horizontal facing reads its local west / east as the (commutative) operands; the front is not an input");
-      check(components::bitorAnd(64, 64) == 64 && components::bitorAnd(64, 63) == 0 && components::bitorAnd(99, 99) == 64,
+      check(components::bitorAnd(64, 64) == 64 && components::bitorAnd(64, 63) == 0 && components::bitorAnd(kMaxSignal + 35, kMaxSignal + 35) == kMaxSignal,
             "BITOR: strengths are 7-place patterns (64 & 63 = 0); results stay within 64 (over-range saturates, RULED)");
       // ---- C9 (JD 6:39 / 6:44 AM ET 2026-11-12): op ranges, all four ops, stills, two-tick delay ----
       {
         bool ranges = true;
-        for (int c = 0; c <= kMaxSignal; ++c) ranges = ranges && components::bitorOpFor(c) == (c <= 15 ? 0 : c <= 31 ? 1 : c <= 47 ? 2 : 3);
-        const int bnd[8][2] = {{0, 0}, {15, 0}, {16, 1}, {31, 1}, {32, 2}, {47, 2}, {48, 3}, {64, 3}};
+        const int bq = (kMaxSignal + 1) / 4;  // control band width: 16 at 64 (0-15 / 16-31 / 32-47 / 48-64), 64 at 255
+        for (int c = 0; c <= kMaxSignal; ++c) ranges = ranges && components::bitorOpFor(c) == (c < bq ? 0 : c < 2 * bq ? 1 : c < 3 * bq ? 2 : 3);
+        const int bnd[8][2] = {{0, 0}, {bq - 1, 0}, {bq, 1}, {2 * bq - 1, 1}, {2 * bq, 2}, {3 * bq - 1, 2}, {3 * bq, 3}, {kMaxSignal, 3}};
         for (const auto& p : bnd) ranges = ranges && components::bitorOpFor(p[0]) == p[1];
-        const int mid[4][2] = {{8, 0}, {24, 1}, {40, 2}, {56, 3}};
+        const int mid[4][2] = {{bq / 2, 0}, {3 * bq / 2, 1}, {5 * bq / 2, 2}, {7 * bq / 2, 3}};
         for (const auto& p : mid) ranges = ranges && components::bitorOpFor(p[0]) == p[1];
         check(ranges, "BITOR RANGES (C9): control 0-15 AND, 16-31 OR, 32-47 XOR, 48-64 NOR (boundaries 0/15/16/31/32/47/48/64 and mid-range 8/24/40/56)");
-        check(components::bitorOpFor(16) == 1 && components::bitorOpFor(32) == 2 && components::bitorOpFor(64) == 3 && components::bitorOpFor(0) == 0,
+        check(components::bitorOpFor(bq) == 1 && components::bitorOpFor(2 * bq) == 2 && components::bitorOpFor(kMaxSignal) == 3 && components::bitorOpFor(0) == 0,
               "BITOR RANGES (C9): the exact values 0 / 16 / 32 / 64 still land in AND / OR / XOR / NOR");
         bool ops = true;
         for (int a = 0; a <= kMaxSignal && ops; ++a)
           for (int b = 0; b <= kMaxSignal && ops; ++b) {
-            const auto sat = [](int r) { return r > 64 ? 64 : r; };
+            const auto sat = [](int r) { return r > kMaxSignal ? int(kMaxSignal) : r; };
             ops = components::bitorApply(0, a, b) == sat(a & b) && components::bitorApply(1, a, b) == sat(a | b) &&
-                  components::bitorApply(2, a, b) == sat(a ^ b) && components::bitorApply(3, a, b) == sat((~(a | b)) & 127) &&
+                  components::bitorApply(2, a, b) == sat(a ^ b) && components::bitorApply(3, a, b) == sat((~(a | b)) & (kSignalU8 ? 255 : 127)) &&
                   components::bitorApply(1, a, b) == components::bitorApply(1, b, a) && components::bitorApply(2, a, b) == components::bitorApply(2, b, a) &&
                   components::bitorApply(3, a, b) == components::bitorApply(3, b, a);
           }
         check(ops, "BITOR OPS (C9): AND / OR / XOR / NOR on the 7 bit places of every pair 0..64, commutative, results capped at 64");
+        const auto nor = [](int a, int b) { const int r = (~(a | b)) & (kSignalU8 ? 255 : 127); return r > kMaxSignal ? int(kMaxSignal) : r; };  // NOR over the bit places
         check(components::bitorApply(0, 48, 20) == 16 && components::bitorApply(1, 48, 20) == 52 && components::bitorApply(2, 48, 20) == 36 &&
-                  components::bitorApply(3, 48, 20) == 64 && components::bitorApply(3, 64, 0) == 63 && components::bitorApply(3, 64, 63) == 0,
+                  components::bitorApply(3, 48, 20) == nor(48, 20) && components::bitorApply(3, 64, 0) == nor(64, 0) && components::bitorApply(3, 64, 63) == nor(64, 63),
               "BITOR OPS (C9): 48 op 20 = AND 16 / OR 52 / XOR 36 / NOR 64 (over range); NOR 64,0 = 63; NOR 64,63 = 0");
-        check(components::bitorApply(1, 64, 1) == 64 && components::bitorApply(2, 64, 1) == 64 && components::bitorApply(3, 0, 0) == 64 &&
-                  components::bitorApply(1, 64, 63) == 64,
+        check(components::bitorApply(1, 64, 1) == std::min(65, int(kMaxSignal)) && components::bitorApply(2, 64, 1) == std::min(65, int(kMaxSignal)) &&
+                  components::bitorApply(3, 0, 0) == nor(0, 0) && components::bitorApply(1, 64, 63) == std::min(127, int(kMaxSignal)),
               "BITOR SATURATE (C9): over-range results (OR 64|1 = 65, XOR 64^1, NOR 0,0 = 127, OR 64|63) emit 64, never 0");
         // Settled through tick(): every control value arms its op, the output is the op's result, the state records the op.
         bool live = true, stills = true;
@@ -3411,7 +3430,7 @@ int runSignalSelfTest() {
         int sw = 0, ow = 0, se = 0, oe = 0, sb = 0, ob = 0;
         const int ow1 = delayOn(dirLeft(0), 63, 7, sw, ow);    // west 63 -> 7: AND 21 -> 5
         const int oe1 = delayOn(dirRight(0), 21, 1, se, oe);   // east 21 -> 1: AND 21 -> 1
-        const int ob1 = delayOn(dirBack(0), 0, 20, sb, ob);    // back 0 -> 20: AND 21 -> OR 63
+        const int ob1 = delayOn(dirBack(0), 0, bq + 4, sb, ob);    // back 0 -> 20: AND 21 -> OR 63
         std::printf("  bitor delay: west at T+%d (out %d), east at T+%d (out %d), back at T+%d (out %d, op display at T+%d)\n", sw, ow1, se, oe1, sb, ob1, ob);
         check(sw == 2 && ow1 == (7 & 21), "BITOR DELAY (C9): a new WEST value changes the output exactly two ticks later");
         check(se == 2 && oe1 == (63 & 1), "BITOR DELAY (C9): a new EAST value changes the output exactly two ticks later");
@@ -3452,7 +3471,8 @@ int runSignalSelfTest() {
       const ComponentMemory* bm = bs.debugMem(8, by, 8);
       const int liveOut = bm ? int(bm->out) : -1, tr = stValue(viewState(bw, 8, by, 7));
       std::printf("  bitor live: 48 AND 20 -> out %d, front Trace %d, state value %d\n", liveOut, tr, stValue(viewState(bw, 8, by, 8)));
-      check(liveOut == 16 && tr > 0 && stValue(viewState(bw, 8, by, 8)) == 16,
+      const int liveWant = components::bitorApply(0, lkSetPointLevel(48), lkSetPointLevel(20));  // Dialor positions drive x4 levels when 8-bit
+      check(liveOut == liveWant && tr > 0 && stValue(viewState(bw, 8, by, 8)) == shadeOf(liveWant),
             "BITOR LIVE: Dialor 48 (west) AND Dialor 20 (east), nothing on the back -> 16 out the front into the Trace");
     }
     check(cComponentModels::instance().find("bitor_and") != nullptr && !cComponentModels::instance().find("bitor_and")->quads.empty(),
@@ -4097,6 +4117,7 @@ int runSignalSelfTest() {
     auto P = [&](int x, int z, BlockId b, CellState st = 0) { m.set(x, yy, z, b); m.setState(x, yy, z, st); s.onBlockChanged(x, yy, z, b); };
     auto R = [&](int n) { for (int i = 0; i < n; ++i) s.tick(m, 0, 0, 100, [](int, int, int) {}); };
     auto V = [&](int x, int z) { return stValue(viewState(m, x, yy, z)); };
+    auto L = [&](int x, int z) { return lkWireStrength(m, x, yy, z); };  // exact level (Randor rolls differ by 1 level, not by a shade)
     auto drive = [&](int x, int z, int v) { m.setState(x, yy, z, CellState(v)); s.invalidateNetwork(); };
     // back Trace (2,8) -> Memor (3,8) facing E -> block (4,8) -> Trace N (4,7), S (4,9), E (5,8)
     // -> Repeators facing out (4,6) N, (4,10) S, (6,8) E -> Trace beyond each.
@@ -4112,16 +4133,16 @@ int runSignalSelfTest() {
     R(2); for (auto [ux, uz] : {std::pair{3, 5}, {3, 11}, {7, 9}}) s.use(m, ux, yy, uz, [](int, int, int) {});
     R(4); s.use(m, 0, yy, 8, [](int, int, int) {}); R(40);  // switch -> 2 Trace -> Memor stores 63
     std::printf("  [info] memor %d back %d; block faces N %d S %d E %d; past repeators N %d S %d E %d\n", V(3, 8), V(2, 8), V(4, 7), V(4, 9), V(5, 8), V(4, 5), V(4, 11), V(7, 8));
-    check(V(4, 7) == 63 && V(4, 9) == 63 && V(5, 8) == 63 && stValue(viewState(m, 4, yy + 1, 8)) == 63, "HARD BLOCK (JD Randor chain): Memor 63 -> block lights Trace on ALL faces (N/S/E/top) at 63");
-    const int r0[3] = {V(5, 5), V(5, 11), V(7, 7)};
+    check(dview(m, 4, yy, 7) == 63 && dview(m, 4, yy, 9) == 63 && dview(m, 5, yy, 8) == 63 && dview(m, 4, yy + 1, 8) == 63, "HARD BLOCK (JD Randor chain): Memor 63 -> block lights Trace on ALL faces (N/S/E/top) at 63");
+    const int r0[3] = {L(5, 5), L(5, 11), L(7, 7)};
     std::printf("  [info] randors N %d S %d E %d\n", r0[0], r0[1], r0[2]);
     const bool rep1 = r0[0] > 0 && r0[1] > 0 && r0[2] > 0;
     check(rep1, "HARD BLOCK chain: all three Repeators past the block clock their Randor (each Randor outputs a roll)");
     P(1, 8, kSwitch); s.use(m, 1, yy, 8, [](int, int, int) {}); R(40);  // a nearer switch: Memor input 64 -> stores 64
     std::printf("  [info] memor %d; block faces after 64: N %d S %d E %d\n", V(3, 8), V(4, 7), V(4, 9), V(5, 8));
     check(V(4, 7) == 64 && V(4, 9) == 64 && V(5, 8) == 64 && stValue(viewState(m, 4, yy + 1, 8)) == 64, "HARD BLOCK: a new Memor value (64) reaches every face of the block (incl. top)");
-    std::printf("  [info] randors after the new value: N %d S %d E %d\n", V(5, 5), V(5, 11), V(7, 7));
-    check(V(5, 5) != r0[0] && V(5, 11) != r0[1] && V(7, 7) != r0[2],
+    std::printf("  [info] randors after the new value: N %d S %d E %d\n", L(5, 5), L(5, 11), L(7, 7));
+    check(L(5, 5) != r0[0] && L(5, 11) != r0[1] && L(7, 7) != r0[2],
           "RANDOR CHAIN (JD 11-05): a new value into the hard block = fresh Repeator edge on all three branches; every Randor re-rolls");
   }
   {  // 2026-12-02: Edgeor, If-Or, Countor, Routor bottom-Via. Direct tick truth tables, 10k fuzz, live hashes.
@@ -4240,18 +4261,17 @@ int runSignalSelfTest() {
             "IF-OR: lithokraft:ifor registered as Iffor and reachable (Use cycles the static op)");
       // Band table exact boundaries
       bool bands = true;
+      // Cut points of the six bands (1..N in three pair-groups, pin_bands.h): 64 -> 10/21/32/43/53/64, 255 -> 42/85/127/170/212/255.
+      static constexpr int kCut64[6] = {10, 21, 32, 43, 53, 64}, kCut255[6] = {42, 85, 127, 170, 212, 255};
+      const int* ifCut = kSignalU8 ? kCut255 : kCut64;
       bands = bands && iforOpFor(0, 3) == 3;  // 0 uses static
-      for (int r = 1; r <= 10; ++r) bands = bands && iforOpFor(r, 5) == cIfOr::kEq;
-      for (int r = 11; r <= 21; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kNe;
-      for (int r = 22; r <= 32; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kGt;
-      for (int r = 33; r <= 43; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kGe;
-      for (int r = 44; r <= 53; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kLt;
-      for (int r = 54; r <= 64; ++r) bands = bands && iforOpFor(r, 0) == cIfOr::kLe;
-      const int bnd[][2] = {{0, 7}, {1, 0}, {10, 0}, {11, 1}, {21, 1}, {22, 2}, {32, 2}, {33, 3}, {43, 3}, {44, 4}, {53, 4}, {54, 5}, {64, 5}};
-      for (const auto& p : bnd) {
-        const int want = p[0] == 0 ? 4 : p[1];
-        bands = bands && iforOpFor(p[0], 4) == want;
+      for (int op = 0, lo = 1; op < 6; lo = ifCut[op++] + 1)
+        for (int r = lo; r <= ifCut[op]; ++r) bands = bands && iforOpFor(r, (op + 1) % 6) == op;
+      for (int op = 0; op < 6; ++op) {  // both edges of every band
+        const int lo = op ? ifCut[op - 1] + 1 : 1;
+        bands = bands && iforOpFor(lo, 4) == op && iforOpFor(ifCut[op], 4) == op;
       }
+      bands = bands && iforOpFor(0, 4) == 4;  // 0 -> the static operator
       check(bands, "IF-OR BANDS: 0=static, 1-10 ==, 11-21 !=, 22-32 >, 33-43 >=, 44-53 <, 54-64 <=");
       // Truth table for every op on a set of pairs, including 0 and 64
       bool truth = true;
@@ -4281,7 +4301,7 @@ int runSignalSelfTest() {
         k = io.tick(in, st, m);
         m.out = uint8_t(k.out);
         check(k.out == kMaxSignal, "IF-OR DELAY: 20 == 20 publishes 64 on the next tick");
-        in.side[size_t(R)] = 15;  // !=
+        in.side[size_t(R)] = kSignalU8 ? 60 : 15;  // !=
         k = io.tick(in, st, m);
         check(k.out == kMaxSignal, "IF-OR DELAY: band change does not publish until the next tick");
         k = io.tick(in, st, m);
@@ -4328,7 +4348,7 @@ int runSignalSelfTest() {
       check(cBehaviorCatalog::get().component(kCountor) != nullptr && std::string(blockRegistry().def(kCountor).name) == "Countor" &&
                 playerUsable(blockRegistry(), kCountor),
             "COUNTOR: lithokraft:countor registered and reachable (Use / sneak+Use)");
-      check(countorCeiling(0) == 64 && countorCeiling(1) == 1 && countorCeiling(64) == 64,
+      check(countorCeiling(0) == kMaxSignal && countorCeiling(1) == 1 && countorCeiling(64) == kMaxSignal,
             "COUNTOR: unpowered RIGHT (0) is ceiling 64; 1..64 are themselves");
       const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
       auto tickc = [&](ComponentInputs& in, CellState& st, ComponentMemory& m) {
@@ -4516,7 +4536,8 @@ int runSignalSelfTest() {
         check(ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 30,
               "ROUTOR VIA: Via strength 0 falls back to static aux");
       }
-      // 1-21 forces mode 1, 22-42 mode 2, 43-64 mode 3, even if aux says otherwise
+      // 1-21 forces mode 1, 22-42 mode 2, 43-64 mode 3, even if aux says otherwise (255: 1-85 / 86-170 / 171-255)
+      const int viaC1 = kSignalU8 ? 86 : 22, viaC2 = kSignalU8 ? 171 : 43;
       {
         ComponentMemory m{};
         const CellState aux3 = makeState(0, f, cRoutor::kMode3, false);
@@ -4524,25 +4545,25 @@ int runSignalSelfTest() {
         check(ro.emitToward(L, aux3, m) == 30 && ro.emitToward(f, aux3, m) == 20 && ro.emitToward(R, aux3, m) == 0,
               "ROUTOR VIA: strength 10 (1-21) forces mode 1 even when aux is mode 3");
         m = ComponentMemory{};
-        run(cRoutor::kMode1, 30, 20, 0, 2, m, 22, true);  // force mode 2
+        run(cRoutor::kMode1, 30, 20, 0, 2, m, viaC1, true);  // force mode 2
         check(ro.emitToward(R, makeState(0, f, cRoutor::kMode1, false), m) == 30 &&
                   ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 20,
               "ROUTOR VIA: strength 22 (22-42) forces mode 2");
         m = ComponentMemory{};
-        run(cRoutor::kMode1, 30, 0, 20, 2, m, 43, true);  // force mode 3
+        run(cRoutor::kMode1, 30, 0, 20, 2, m, viaC2, true);  // force mode 3
         check(ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 30 &&
                   ro.emitToward(L, makeState(0, f, cRoutor::kMode1, false), m) == 20,
               "ROUTOR VIA: strength 43 (43-64) forces mode 3 (back -> front, right -> left)");
         // band edges 21 / 42 / 64
         bool edges = true;
         m = ComponentMemory{};
-        run(cRoutor::kMode3, 11, 0, 0, 2, m, 21, true);
+        run(cRoutor::kMode3, 11, 0, 0, 2, m, viaC1 - 1, true);
         edges = edges && ro.emitToward(L, makeState(0, f, cRoutor::kMode3, false), m) == 11;
         m = ComponentMemory{};
-        run(cRoutor::kMode1, 12, 0, 0, 2, m, 42, true);
+        run(cRoutor::kMode1, 12, 0, 0, 2, m, viaC2 - 1, true);
         edges = edges && ro.emitToward(R, makeState(0, f, cRoutor::kMode1, false), m) == 12;
         m = ComponentMemory{};
-        run(cRoutor::kMode1, 13, 0, 0, 2, m, 64, true);
+        run(cRoutor::kMode1, 13, 0, 0, 2, m, kMaxSignal, true);
         edges = edges && ro.emitToward(f, makeState(0, f, cRoutor::kMode1, false), m) == 13;
         check(edges, "ROUTOR VIA: band edges 21 / 42 / 64 land in modes 1 / 2 / 3");
       }
@@ -4559,7 +4580,7 @@ int runSignalSelfTest() {
         ComponentInputs in;
         in.side[size_t(R)] = 20;
         in.bottomViaValid = true;
-        in.bottomVia = 64;  // mode 3
+        in.bottomVia = kMaxSignal;  // mode 3
         CellState st = makeState(0, f, cRoutor::kMode1, false);
         for (int i = 0; i < 2; ++i) {
           const ComponentStep k = ro.tick(in, st, m);
@@ -4577,7 +4598,7 @@ int runSignalSelfTest() {
         in.bottomVia = 10;
         ro.tick(in, st, m);
         const uint8_t timerInMode1 = m.timer;
-        in.bottomVia = 64;
+        in.bottomVia = kMaxSignal;
         ro.tick(in, st, m);
         const uint8_t restAfterSwitch = uint8_t(m.timer >> 2);
         // Offer a left input: must still be in rest (cannot echo) if cooldown survived.
@@ -4639,18 +4660,27 @@ int runSignalSelfTest() {
           7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
           3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
       bool sat = true, ifTab = true, ifOp = true, ceilOk = true, via = true;
-      for (int v = -300; v <= 300; ++v) sat = sat && satSignal(v) == std::clamp(v, 0, 64);
-      for (int i = 0; i <= 64; ++i) ifTab = ifTab && components::kIforBand[size_t(i)] == kRefIfor[i];
-      for (int r = -5; r <= 70; ++r) {
-        const int rr = std::clamp(r, 0, 64);
-        ceilOk = ceilOk && countorCeiling(r) == (rr == 0 ? 64 : rr);
-        for (int sop = 0; sop < 6; ++sop) ifOp = ifOp && iforOpFor(r, sop) == (kRefIfor[rr] == 7 ? sop % 6 : int(kRefIfor[rr]));
+      auto refIfor = [&](int i) -> int {  // reference band per RIGHT strength: the literal 64 table, or the 255 cut list
+        if (!kSignalU8) return int(kRefIfor[i]);
+        if (i == 0) return 7;
+        static constexpr int cut[6] = {42, 85, 127, 170, 212, 255};
+        int op = 0;
+        while (op < 5 && i > cut[op]) ++op;
+        return op;
+      };
+      const int viaCut1 = 1 + kMaxSignal / 3, viaCut2 = 1 + 2 * (kMaxSignal / 3);  // 22 / 43 at 64, 86 / 171 at 255
+      for (int v = -300; v <= 300; ++v) sat = sat && satSignal(v) == std::clamp(v, 0, int(kMaxSignal));
+      for (int i = 0; i <= kMaxSignal; ++i) ifTab = ifTab && components::kIforBand[size_t(i)] == refIfor(i);
+      for (int r = -5; r <= kMaxSignal + 6; ++r) {
+        const int rr = std::clamp(r, 0, int(kMaxSignal));
+        ceilOk = ceilOk && countorCeiling(r) == (rr == 0 ? int(kMaxSignal) : rr);
+        for (int sop = 0; sop < 6; ++sop) ifOp = ifOp && iforOpFor(r, sop) == (refIfor(rr) == 7 ? sop % 6 : refIfor(rr));
         for (int valid = 0; valid < 2; ++valid)
           for (int sm = 0; sm < 3; ++sm) {
             ComponentInputs in;
             in.bottomViaValid = valid != 0;
             in.bottomVia = r;
-            via = via && routorViaMode(in, sm) == ((!valid || rr == 0) ? sm : (rr >= 1) + (rr >= 22) + (rr >= 43) - 1);
+            via = via && routorViaMode(in, sm) == ((!valid || rr == 0) ? sm : (rr >= 1) + (rr >= viaCut1) + (rr >= viaCut2) - 1);
           }
       }
       check(sat && ifTab && ifOp && ceilOk && via,
@@ -4666,15 +4696,15 @@ int runSignalSelfTest() {
         auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
         bool same = true;
         for (int t = 0; t < 50000; ++t) {
-          if ((rnd() % 3) == 0) in.side[size_t(B)] = int(rnd() % 66);
-          if ((rnd() % 7) == 0) in.side[size_t(L)] = int(rnd() % 66);
-          if ((rnd() % 11) == 0) in.side[size_t(R)] = int(rnd() % 66);
+          if ((rnd() % 3) == 0) in.side[size_t(B)] = int(rnd() % (kMaxSignal + 2));
+          if ((rnd() % 7) == 0) in.side[size_t(L)] = int(rnd() % (kMaxSignal + 2));
+          if ((rnd() % 11) == 0) in.side[size_t(R)] = int(rnd() % (kMaxSignal + 2));
           if ((rnd() % 150) == 0) st = *c.use(st, m);
           if ((rnd() % 150) == 0) st = *c.useAlt(st, m);
           const ComponentStep k = c.tick(in, st, m);
           // reference (literal 5c7c20ad Countor)
-          const int rr = std::clamp(in.side[size_t(R)], 0, 64);
-          const int ceil = rr == 0 ? 64 : rr;
+          const int rr = std::clamp(in.side[size_t(R)], 0, int(kMaxSignal));
+          const int ceil = rr == 0 ? int(kMaxSignal) : rr;
           const int down = cCountor::countDown(st) ? 1 : 0, wrap = cCountor::clampMode(st) ? 0 : 1;
           const int aux = (cCountor::clampMode(st) ? int(cCountor::kAuxClamp) : 0) | (down ? int(cCountor::kAuxDown) : 0);
           int cur = int(rm.prevIn);
@@ -4688,7 +4718,7 @@ int runSignalSelfTest() {
           const int next = re ? (down ? ceil : 0) : (se ? (down ? decNext : incNext) : cur);
           const int rout = int(rm.prevSide);
           rm.prevSide = uint8_t(next); rm.prevIn = uint8_t(next); rm.prevClk = uint8_t(sh | (rh << 1));
-          same = same && k.out == rout && k.state == makeState(rout, f, aux, rout > 0) && m.prevIn == rm.prevIn &&
+          same = same && k.out == rout && k.state == makeState(shadeOf(rout), f, aux, rout > 0) && m.prevIn == rm.prevIn &&
                  m.prevSide == rm.prevSide && m.prevClk == rm.prevClk;
         }
         check(same, "PIN BANDS: Countor saturating branch-free tick equals the literal 64 tick (50k random ticks, out / state / memory)");

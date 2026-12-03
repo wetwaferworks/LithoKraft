@@ -8,6 +8,7 @@
 #include <vector>
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength
 
 namespace lithokraft {
 
@@ -43,8 +44,8 @@ int cWireRenderProbe::run(int ticks) {
   for (int t = 0; t < ticks; ++t) {
     if (t % 24 == 0) put(0, 10, kRedTorch);        // rising edge into the chain
     else if (t % 24 == 6) put(0, 10, kAir);
-    std::map<Cell, CellState> before;
-    for (auto& c : wires) before[c] = w.getState(std::get<0>(c), std::get<1>(c), std::get<2>(c));
+    std::map<Cell, uint32_t> before;  // state word + plane byte (flag on): either changing is a visible change
+    for (auto& c : wires) before[c] = (uint32_t(w.getState(std::get<0>(c), std::get<1>(c), std::get<2>(c))) << 8) | uint32_t(w.getSignal(std::get<0>(c), std::get<1>(c), std::get<2>(c)));
     dirty.clear();
     sim.tick(w, 6, 1, 100, rec);
     int changed = 0, missed = 0, bdiff = 0, lit[3] = {0, 0, 0};
@@ -52,17 +53,18 @@ int cWireRenderProbe::run(int ticks) {
     for (auto& c : wires) {
       const auto [x, yy, z] = c;
       const CellState s = w.getState(x, yy, z);
-      if (stValue(s) > 0) ++lit[z == 2 ? 0 : z == 6 ? 1 : 2];
-      if (s != before[c]) {
+      const int str = lkWireStrength(w, x, yy, z);  // 8-bit Trace: the plane (flag off: the state value bits)
+      if (str > 0) ++lit[z == 2 ? 0 : z == 6 ? 1 : 2];
+      if (((uint32_t(s) << 8) | uint32_t(w.getSignal(x, yy, z))) != before[c]) {
         ++changed;
         if (!dirty.contains(c)) { ++missed; if (first.size() < 6) first.push_back(c); }
       }
       const uint32_t slot = buf.slotOf(uint64_t(packPos(x, yy, z)));
       const int bv = slot == litholattice::TraceStrengthBuffer::kNoSlot ? 0 : int(buf.get(slot));
-      if (bv != int(stValue(s))) ++bdiff;
+      if (bv != str) ++bdiff;
     }
     { // per-leg first lit cell of the Pulsor chain (x 5 / 70 / 135): one tick later per stage
-      const int a = stValue(w.getState(5, y, 10)) > 0, b = stValue(w.getState(70, y, 10)) > 0, c2 = stValue(w.getState(135, y, 10)) > 0;
+      const int a = lkWireStrength(w, 5, y, 10) > 0, b = lkWireStrength(w, 70, y, 10) > 0, c2 = lkWireStrength(w, 135, y, 10) > 0;
       if (a || b || c2) std::printf("  chain t%d: leg1 %d leg2 %d leg3 %d\n", t, a, b, c2);
     }
     changedTotal += changed; missedTotal += missed; bufTotal += bdiff;

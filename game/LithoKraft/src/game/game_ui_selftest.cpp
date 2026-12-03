@@ -1078,7 +1078,7 @@ void testSettingsFile(Checker& check) {
 
   writeFile(p, "{ not json");
   const GameSettings corrupt = GameSettings::load(p.string());
-  check(corrupt.tps == 32 && corrupt.tickRadius == 6 /* JD 2026-10-24 */ && !corrupt.muted && corrupt.euv &&
+  check(corrupt.tps == 32 && corrupt.tickRadius == (kSignalU8 ? 16 : 6) /* JD 2026-10-24; 16 with 8-bit Trace on */ && !corrupt.muted && corrupt.euv &&
         corrupt.pbrTier == 1,
         "settings: a corrupt file falls back to defaults");
 

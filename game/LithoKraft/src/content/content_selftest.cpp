@@ -13,6 +13,7 @@
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/content_selftest.h"
 #include "lithokraft/content/foliage.h"
+#include "lithokraft/content/signal_range.h"  // kSignalU8
 #include "lithokraft/content/material_bindings.h"  // JD Vulkan push  // Cortana 2026-10-15 2010 [GAME]
 #include "lithokraft/content/sfx.h"
 #include "litholattice/render/mesher.h"
@@ -259,6 +260,7 @@ int runContentSelfTest() {
     auto at = [&](int x, int y, int z) -> BlockId& { return in.id[meshPadIndex(x + 1, y + 1, z + 1)]; };
     for (int x = 4; x <= 6; ++x) { at(x, 0, 5) = kStone; at(x, 1, 5) = kRedTrace; }
     in.st[meshPadIndex(6, 2, 6)] = makeState(40);
+    if constexpr (kSignalU8) { in.sig.assign(size_t(kMeshPadVolume), uint8_t(0)); in.sig[size_t(meshPadIndex(6, 2, 6))] = 157; }  // 8-bit Trace: plane level whose shade is 40
     const BlockMaterials mats(blockRegistry().size());
     const ChunkMesh plain = meshSubChunk(in, MeshContext{blockRegistry(), mats, nullptr});
     const ChunkMesh game = meshSubChunk(in, MeshContext{blockRegistry(), mats, &blockAppearance()});

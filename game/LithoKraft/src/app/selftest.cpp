@@ -85,6 +85,7 @@
 #include "lithokraft/game/world_save.h"
 #include "litholattice/script/script_engine.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength, lkLampLevel
 #include "lithokraft/content/signal_world.h"         // t46u 6b-3b: tick-side signal init test
 #include "lithokraft/game/tick_signal_posts.h"       // t46u 6b-3b
 #include "litholattice/core/gate_lock.h"
@@ -141,7 +142,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
      // by construction: the pacer's returned sleep is computed from
      // explicit time points; the single measured check is bounded wide.
     using litholattice::cFramePacer;
-    check(GameSettings{}.fpsCap == 30 && GameSettings{}.vsync && GameSettings{}.swapImages == 3 && GameSettings{}.streamRadius == 8 && GameSettings{}.tickRadius == 6, "pacing: defaults 30 FPS cap, V-sync on, triple buffering, render distance 8, sim distance 6 (JD 2026-10-24)");
+    check(GameSettings{}.fpsCap == 30 && GameSettings{}.vsync && GameSettings{}.swapImages == 3 && GameSettings{}.streamRadius == 8 && GameSettings{}.tickRadius == (kSignalU8 ? 16 : 6), "pacing: defaults 30 FPS cap, V-sync on, triple buffering, render distance 8, sim distance 6 (JD 2026-10-24)");
     {  // JSON round-trip + load-side clamp (0..1000).
       const auto dir = uniqueTempDir("lithokraft-fpscap");
       const std::string path = (dir / "settings.json").string();
@@ -341,6 +342,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         if (blockRegistry().defByStableId(s->blocks.at(i)).role == SimRole::ColorLamp) { ++clamps; clit += stValue(s->state[i]) > 0; }
       }
     }
+  std::printf("  wafer demo: plain lamps %d, lit %d (want 9 / 7)\n", lamps, lit);
   check(lamps == 9 && lit == 7, "wafer demo: 9 plain lamps, 7 lit at launch (repeator, comparator, redirector rows included)");
   std::printf("  wafer demo: color lamps %d, lit %d (want 35 / 33)\n", clamps, clit);  // 2026-11-04 (Elfie F4 instrumentation)
   check(clamps == 35 && clit == 33, "wafer demo: lamp wall (32) + color lamps lit at launch");
@@ -1113,9 +1115,10 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       // out-of-range output is produced (the pre-fix code indexed buckets_[100]).
       dstSim.setSameTick(false);  // PlayM: injected (undriven) wire value; a same-tick settle would re-flood it to 0
       dst.setState(325, gy, 322, CellState(100));
+      if constexpr (kSignalU8) dst.setSignal(325, gy, 322, 100);  // 8-bit Trace: the wire's strength is its plane byte (100 is in range: no clamp)
       dstSim.invalidateNetwork();
       dstSim.tick(dst, 20, 20, 4, noDirty);
-      check(stValue(dst.getState(326, gy, 322)) == 64,
+      check(stValue(dst.getState(326, gy, 322)) == (kSignalU8 ? litholattice::signalPaletteIndex(100) : 64),
             "p1-stream (SW-H2): a disk-loaded wire value of 100 is clamped TO 64 at the component input (memor stores 64)");
       {  // B-M3: corrupt name table => Unreadable per column on every call
          // (fail closed, no session latch, never mistaken for "never saved").
@@ -1197,7 +1200,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
     for (int i = 0; i < 6; ++i) ts.tick(tm, 3, 3, 4, [](int, int, int) {});
     auto& tbuf = ts.strengthBuffer();
     const int64_t wireKey = packPos(51, 100, 50);
-    const int wireVal = stValue(tm.getState(51, 100, 50));
+    const int wireVal = lkWireStrength(tm, 51, 100, 50);
     check(wireVal > 0 && tbuf.slotOf(wireKey) != TraceStrengthBuffer::kNoSlot &&
               tbuf.get(tbuf.slotOf(wireKey)) == wireVal,
           "trace strengths (B-M4): the full pass records the wire's final strength under its WORLD packPos key");
@@ -1984,6 +1987,11 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         auto stAt = [&](int x, int y, int z) -> CellState& { return in.st[meshPadIndex(x + 1, y + 1, z + 1)]; };
         for (int x = 3; x <= 9; ++x) for (int z = 4; z <= 8; ++z) at(x, 0, z) = kStone;
         for (int x = 4; x <= 8; ++x) { at(x, 1, 5) = kRedTrace; stAt(x, 1, 5) = makeState(s); at(x, 1, 7) = kBlueTrace; stAt(x, 1, 7) = makeState(s); }
+        if constexpr (kSignalU8) {  // 8-bit Trace: the mesher reads the strength from the plane carrier; a level whose shade is s
+          in.sig.assign(size_t(kMeshPadVolume), uint8_t(0));
+          const uint8_t lvl = s <= 0 ? uint8_t(0) : uint8_t(std::min(255, 4 * s - 3));
+          for (int x = 4; x <= 8; ++x) { in.sig[size_t(meshPadIndex(x + 1, 2, 6))] = lvl; in.sig[size_t(meshPadIndex(x + 1, 2, 8))] = lvl; }
+        }
         return in;
       };
       auto bakedQuads = [](const ChunkMesh& m, const FaceMaterial* f, int s) {
@@ -2090,8 +2098,8 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
     const auto& cat = cBehaviorCatalog::get();
     check(cat.describe(kRepeator, makeState(64, 1, 3, true)) == "Repeator | delay 8 ticks (setting 3/6) | out 64 | facing E" &&
               cat.describe(kRedTrace, 40) == "Red Trace | strength 40" &&
-              cat.describe(kColorLamp16, makeState(17, 0)) == "lamp16 | tier 16 (wrap) | strength 17 -> colour 0" &&
-              cat.describe(kToneBlock, makeState(34, 2)).find("A4 (440.0 Hz)") != std::string::npos &&
+              cat.describe(kColorLamp16, makeState(17, 0)) == "lamp16 | tier 16 (wrap) | strength " + std::to_string(lkLampLevel(makeState(17, 0))) + " -> colour 0" &&
+              cat.describe(kToneBlock, makeState(34, 2), kSignalU8 ? 134 : 34).find("A4 (440.0 Hz)") != std::string::npos &&
               cat.describe(kWaferSilicon, 0) == "Wafer Silicon" && cat.component(kRepeator) && !cat.component(kRedTrace),
           "look-at readout: describe() per block behaviour (repeator, wire, color lamp, tone, plain)");
   }

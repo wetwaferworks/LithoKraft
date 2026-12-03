@@ -23,6 +23,7 @@
 #include "lithokraft/content/appearance.h"
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/circuit_scene.h"
+#include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength
 #include "lithokraft/content/signal_world.h"
 #include "lithokraft/game/dimensions.h"
 #include "lithokraft/game/world_save.h"
@@ -397,7 +398,12 @@ int runPerfHeadless(const std::string& jsonPath, const BenchSceneConfig& bench) 
     double tickMax = 0;
     for (double ms : ticks) if (ms > tickMax) tickMax = ms;
     if (bench.scene == "alu32" && aluLay.copies > 0) {
-      auto sval = [&](int x, int yy, int z) { return int(stValue(wafer->chunks.getState(x, yy, z))); };
+      // 8-bit Trace (LK_SIGNAL_U8): wires hold their strength in the plane (lkWireStrength); components publish their exact level there too.
+      // Flag off: the state value bits, exactly as before. Expectations below are in level units (kMaxSignal).
+      auto sval = [&](int x, int yy, int z) {
+        if constexpr (kSignalU8) return int(wafer->chunks.getSignal(x, yy, z));
+        else return int(stValue(wafer->chunks.getState(x, yy, z)));
+      };
       for (int i = 0; i < aluLay.copies; ++i) {
         const int per = std::max(1, aluLay.cols * aluLay.rows);
         const int layer = i / per, idx = i % per;
@@ -409,13 +415,13 @@ int runPerfHeadless(const std::string& jsonPath, const BenchSceneConfig& bench) 
         const int sum = sval(tx + 3, cy, tz + 0);  // Fusor state value = out
         const int c = sval(tx + 5, cy, tz + 1);   // C hop into Thr right
         const int thr = sval(tx + 5, cy, tz + 0);
-        const int expectSum = std::min(64, a + b);
+        const int expectSum = std::min(int(kMaxSignal), a + b);
         const int expectThr = std::max(0, sum - c);
-        if (sum > 64) ++badCap;
+        if (sum > kMaxSignal) ++badCap;
         if (sum != expectSum) ++badSum;
         else if (thr != expectThr) ++badThr;
         else ++okTiles;
-        if (i == 0) { std::printf("  alu32 tile0: a=%d b=%d sum=%d c=%d thr=%d\n", a, b, sum, c, thr); if (sum == 64 && thr == 32) goldenOk = 1; }
+        if (i == 0) { std::printf("  alu32 tile0: a=%d b=%d sum=%d c=%d thr=%d\n", a, b, sum, c, thr); if (kSignalU8 ? (sum == kMaxSignal && thr == expectThr && c > 0) : (sum == 64 && thr == 32)) goldenOk = 1; }
       }
       std::printf("  alu32 correctness: ok=%d/%d badSum=%d badCap=%d badThr=%d golden32+32->64=%s\n",
                   okTiles, aluLay.copies, badSum, badCap, badThr, goldenOk ? "PASS" : "FAIL");
