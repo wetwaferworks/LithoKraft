@@ -13,7 +13,7 @@ constexpr const char* kModels[] = {
     "breakor_closed", "breakor_tripped", "fusor_sum", "memor_idle", "thresholdor_compare", "thresholdor_subtract",
     "multiplexor_sel_red", "multiplexor_sel_blue", "redirector_straight", "redirector_left", "redirector_right",
     "pulsor_idle", "pulsor_firing", "latchor_off", "latchor_on", "randor_idle", "randor_rolling",
-    "catchor_idle", "catchor_firing", "keyboard_idle", "switch_off", "switch_on", "button_up", "button_pressed",
+    "catchor_idle", "catchor_firing", "catchor2_idle", "catchor2_sampling", "catchor2_holding", "catchor2_firing", "keyboard_idle", "switch_off", "switch_on", "button_up", "button_pressed",
     "routor_mode1", "routor_mode2", "routor_mode3", "dividor",
     "edgeor_rising", "edgeor_falling", "edgeor_both", "ifor_eq", "ifor_ne", "ifor_gt", "ifor_ge", "ifor_lt", "ifor_le",
     "countor_wrap_up", "countor_wrap_down", "countor_clamp_up", "countor_clamp_down",  // 2026-12-02: CloudAtlas Edgeor / If-Or / Countor v1

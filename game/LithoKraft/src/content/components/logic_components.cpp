@@ -379,9 +379,23 @@ class cMemor final : public cCompBehavior {
 /// State: value = match (1-64, 0 = disarmed), facing = direction of travel (input is behind it),
 /// aux bits 0-1 = output (0 centre, 1 left, 2 right, 3 = not wired yet), aux bit 2 = blue input.
 /// Use cycles the output (centre -> left -> right); sneak + use steps the match value.
+/// 2026-12-03 (JD go 3:19 PM): with LK_SIGNAL_U8 on the Catchor is a SAMPLE-AND-HOLD register (flag off: everything
+/// above, unchanged). Back = trigger, set to a channel 1..255 (rule A: the back level EQUALS the channel, exact match;
+/// the trigger is the rising edge of that equality, a held pulse fires once). Left = data line. Ticks since the trigger
+/// (age): ages 0..3 sample the data line and keep the LAST value read; the value passes to the front at age 5 (6 ticks
+/// in all: 4 sample ticks, 2 more) and the front HOLDS it until the next completed write. A retrigger inside the 6-tick
+/// window is ignored. A data line with nothing wired reads the trigger (matched back) level; a wired but silent
+/// data line writes 0 (unruled proposal, flagged to JD). Memory (all saved in SGNL like Memor, no format change):
+/// channel = m.channel, held value = m.history, window = m.timer (0 idle, else age + 1), last sample = m.prevSide,
+/// match edge = m.prevIn, migrated = m.beacon. The plane byte is a copy of the held value (republished each settle,
+/// re-derived on load by resyncMemorLevels). Old saves: channel = clamp(old setting x4, 1, 255), old 0 -> 1, done on
+/// the first tick. Use steps the channel +16, Alt+Use +1, both wrapping 1..255 (CloudAtlas defaults, not JD-ruled).
+/// The output is always the front (the old centre / left / right cycle is gone with the flag on). State: value = the
+/// palette shade of the channel, aux bits 0-1 = phase (0 idle / holding, 1 sampling, 2 firing the tick the value is
+/// presented, 3 = not wired yet, as before), aux bit 2 = blue trigger input, on = a value is held.
 class cCatchor final : public cCompBehavior {
  public:
-  int delayTicks(CellState, int64_t, uint64_t) const override { return 1; }  // 2026-11-04 (JD t4304u)
+  int delayTicks(CellState, int64_t, uint64_t) const override { return kSignalU8 ? 0 : 1; }  // 2026-11-04 (JD t4304u); flag on: the tick count is the behaviour's own
   static bool wired(CellState s) { return (stAux(s) & 3) != 3; }
   // 8-bit Trace: the match is a 0..64 setting in the state (as in every old save) and the level it catches is
   // setting x4 saturating (64 -> 255), like Dialor and Latchor. Off: the setting IS the level, as before.
@@ -390,13 +404,59 @@ class cCatchor final : public cCompBehavior {
     else return stValue(s);
   }
   static int matchLevel(CellState s) { return lkSetPointLevel(setting(s)); }
-  // Same inputs and nothing fired last tick: prevIn already equals the match result, out stays 0.
-  bool quiescent(CellState s, const ComponentMemory& m) const override { return m.out == 0 && !stOn(s); }
+  // ---- flag on: sample-and-hold register ----
+  static constexpr int kSampleTicks = 4, kWindowTicks = 6;  // ages 0..3 sample, age 5 presents (6 ticks)
+  /// Old setting x4 clamped to 1..255 (old 0 -> 1): the channel an old save or a fresh block starts on.
+  static int legacyChannel(CellState s) { return std::clamp(lkSetPointLevel(std::min<int>(stValue(s), kSetPointMax)), 1, 255); }
+  /// The channel of a cell now: its memory once migrated (beacon), else the one derived from its state.
+  static int channelOf(CellState s, const ComponentMemory& m) { return m.beacon ? std::max<int>(m.channel, 1) : legacyChannel(s); }
+  static int phaseOf(CellState s) { return stAux(s) & 3; }
+  static CellState packU8(int channel, int f, int aux, int phase, bool held) {
+    return makeState(litholattice::signalPaletteIndex(channel), f, (aux & 4) | phase, held);
+  }
+  bool quiescent(CellState s, const ComponentMemory& m) const override {
+    if constexpr (kSignalU8) {
+      const int ph = phaseOf(s);
+      return m.timer == 0 && m.out == m.history && ph != 1 && ph != 2 && !(!m.beacon && stValue(s) != 0);
+    }
+    // Same inputs and nothing fired last tick: prevIn already equals the match result, out stays 0.
+    return m.out == 0 && !stOn(s);
+  }
   static int outDir(CellState s) {
+    if constexpr (kSignalU8) return stFacing(s);  // flag on: the held value always leaves by the front
     const int f = stFacing(s), m = stAux(s) & 3;
     return m == 1 ? (f + 3) & 3 : m == 2 ? (f + 1) & 3 : f;
   }
+  ComponentStep tickU8(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
+    const int f = stFacing(st), aux = stAux(st);
+    if (!m.beacon) { m.channel = uint8_t(legacyChannel(st)); m.beacon = true; }  // first tick: old setting x4, 0 -> 1
+    const int channel = std::max<int>(m.channel, 1);
+    const bool isWired = wired(st);
+    int v = 0;
+    if (isWired) {
+      const int inDir = (f + 2) & 3;
+      if (in.ch[inDir] == ((aux & 4) ? 2 : 1) || ((in.repSides >> inDir) & 1)) v = lkPinMin(in.side[inDir]);
+    }
+    const bool hit = isWired && v == channel;  // rule A: the level EQUALS the channel
+    const bool edge = hit && !m.prevIn;
+    m.prevIn = hit ? 1 : 0;
+    int age = m.timer;  // 0 idle, else ticks since the trigger + 1
+    if (age == 0 && edge) { age = 1; m.prevSide = 0; }  // trigger: this tick is age 0
+    bool fired = false;
+    if (age >= 1) {
+      const int a = age - 1;  // 0..5
+      if (a < kSampleTicks) m.prevSide = uint8_t(in.dataWired ? lkPinMin(in.side[dirLeft(f)]) : channel);  // keep the last value read
+      if (a == kWindowTicks - 1) { m.history = m.prevSide; fired = true; age = 0; }  // present it; the window closes
+      else ++age;
+    }
+    m.timer = uint8_t(age);
+    const int held = m.history;
+    const int phase = !isWired ? 3 : fired ? 2 : age > 0 ? 1 : 0;
+    ComponentStep s{isWired ? held : 0, 0, isWired ? packU8(channel, f, aux, phase, held > 0) : st};
+    return lkPublishLevel(s, isWired ? held : 0);
+  }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
+    if constexpr (kSignalU8) return tickU8(in, st, m);
     int f = stFacing(st), aux = stAux(st);
     const int match = setting(st), level = lkSetPointLevel(match);
     // 2026-11-07 (JD ruling): NO binding here. The tick-time auto-bind is
@@ -420,18 +480,41 @@ class cCatchor final : public cCompBehavior {
   }
   /// 2026-10-25 (JD roadmap 7): readable by a Thresholdor in read mode: the caught (match) value
   /// for as long as its input holds the match (steady, not the one-tick pulse), else 0.
-  int readLevel(CellState st, const ComponentMemory& m) const override { return wired(st) && m.prevIn ? matchLevel(st) : 0; }
-  std::optional<CellState> use(CellState st, ComponentMemory& /*m*/) const override {
+  /// Flag on: the HELD value (steady until the next completed write), 0 while nothing is held.
+  int readLevel(CellState st, const ComponentMemory& m) const override {
+    if constexpr (kSignalU8) return wired(st) ? int(m.history) : 0;
+    return wired(st) && m.prevIn ? matchLevel(st) : 0;
+  }
+  std::optional<CellState> use(CellState st, ComponentMemory& m) const override {
+    if constexpr (kSignalU8) return stepChannel(st, m, 16);  // CloudAtlas default: Use +16
     // 2026-10-24 (JD 6:40 PM): RMB always cycles the output left -> right -> centre; an unwired
     // Catchor takes the centre output (bound to the colour bit it has).
     const int mode = wired(st) ? ((stAux(st) & 3) + 1) % 3 : 0;
     return makeState(stValue(st), stFacing(st), (stAux(st) & 4) | mode, false);
   }
-  std::optional<CellState> useAlt(CellState st, ComponentMemory& /*m*/) const override {
+  std::optional<CellState> useAlt(CellState st, ComponentMemory& m) const override {
+    if constexpr (kSignalU8) return stepChannel(st, m, 1);  // CloudAtlas default: Alt+Use +1
     // 2026-10-24 (JD 6:40 PM): sneak / Alt + RMB steps the match number (1..64, wraps), wired or not.
+    (void)m;
     return makeState(setting(st) % kSetPointMax + 1, stFacing(st), stAux(st), false);
   }
+  /// Flag on: the channel steps by `by`, wrapping 1..255; a fresh / old block first takes its legacy channel.
+  static std::optional<CellState> stepChannel(CellState st, ComponentMemory& m, int by) {
+    const int ch = (channelOf(st, m) - 1 + by) % 255 + 1;
+    m.channel = uint8_t(ch);
+    m.beacon = true;
+    return makeState(litholattice::signalPaletteIndex(ch), stFacing(st), stAux(st) & 7, stOn(st));
+  }
   std::string describe(const BlockDef& d, CellState s) const override {
+    if constexpr (kSignalU8) {
+      // The exact channel lives in memory; the cell shows its palette shade (4 levels per shade).
+      const int sh = std::max(1, stValue(s)), lo = std::max(1, 4 * sh - 2), hi = std::min(255, 4 * sh + 1);
+      const std::string ch = sh == 1 ? std::string("1-2") : std::format("{}-{}", lo, hi);
+      if (!wired(s)) return std::format("{} | channel {} (shade {}) | not wired (place it beside a Trace to bind)", d.name, ch, sh);
+      return std::format("{} | channel {} (shade {}) on {} | trigger from {} | data from {} | holds {} | out front ({})", d.name, ch, sh,
+                         (stAux(s) & 4) ? "blue" : "red", facingName((stFacing(s) + 2) & 3), facingName((stFacing(s) + 3) & 3),
+                         shownLevel(s), facingName(stFacing(s)));
+    }
     // 8-bit Trace: the setting 0..64 and the level it catches (setting x4); off, the two are the same number.
     const std::string catches = kSignalU8 ? std::format("{} (level {})", setting(s), matchLevel(s)) : std::format("{}", setting(s));
     if (!wired(s)) return std::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, catches);

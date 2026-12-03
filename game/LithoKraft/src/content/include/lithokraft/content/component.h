@@ -69,6 +69,7 @@ struct ComponentInputs {
   uint8_t switchIn = 0;       ///< 2026-10-31: Repeator only, 64 when a lit Switch / Button sits behind its back port
   uint64_t rng = 0;           ///< 2026-10-31: Randor only, splitmix64 roll seed (world seed + cell + tick)
   uint8_t repSides = 0;       ///< 2026-11-01 PlayK: Catchor only, bit d = a Repeator's front faces our side d (LL_REP_LINK)
+  bool dataWired = false;     ///< 2026-12-03 (8-bit Trace): Catchor only, the data side (left) has a Trace, torch or component feeding it (else it reads the trigger level)
   uint8_t chainCh = 0;        ///< 2026-10-31: colour of a Repeator directly behind a Repeator (1 red, 2 blue)
   /// 2026-10-25 (JD roadmap 7, comparator-clock port): the "container level" of each horizontal
   /// neighbour (cCompBehavior::readLevel, or the wafer count of an Input Buffer), -1 = nothing

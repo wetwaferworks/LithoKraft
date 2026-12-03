@@ -251,6 +251,7 @@ bool tracePortFaces(const BlockDef& nd, CellState s, int side) {
     case SimRole::Catchor: {
       const int m = stAux(s) & 3;
       if (m == 3) return true;  // not wired yet: binds to the first Trace it sees
+      if constexpr (kSignalU8) return side == dirBack(f) || side == f || side == dirLeft(f);  // 2026-12-03: trigger (back), output (front), data (left)
       const int out = m == 1 ? (f + 3) & 3 : m == 2 ? (f + 1) & 3 : f;
       return side == dirBack(f) || side == out;
     }
@@ -393,7 +394,17 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       L.roX = 52; L.roY = 37; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : kMaxSignal; L.lit = on; break;
     case SimRole::Randor: set("randor", "randor", on ? "rolling" : "idle", "idle");
       L.roX = 52; L.roY = 57; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : 1; L.lit = true; break;
-    case SimRole::Catchor: set("catchor", "catchor", on ? "firing" : "idle", "idle"); L.roX = 52; L.roY = 53; L.value = stValue(s); L.lit = on; break;
+    case SimRole::Catchor:
+      if constexpr (kSignalU8) {
+        // 2026-12-03 (CloudAtlas Catchor v2, sample-and-hold): four looks from the state (aux bits 0-1 = phase, on = a value is held):
+        // idle / sampling (read window open) / holding / firing (the tick the value is presented, visual only). The three-digit
+        // channel readout needs the v2 three-digit shader mask (catchor2_readout3_mask), which the render path does not draw yet: no overlay.
+        const int ph = stAux(s) & 3;
+        set("catchor2", "catchor2", ph == 2 ? "firing" : ph == 1 ? "sampling" : on ? "holding" : "idle", "idle");
+      } else {
+        set("catchor", "catchor", on ? "firing" : "idle", "idle"); L.roX = 52; L.roY = 53; L.value = stValue(s); L.lit = on;
+      }
+      break;
     case SimRole::Keyboard: set("keyboard", "keyboard", "idle", "idle"); break;
     // PlayB (JD t4338u, CloudAtlas option B): the v2 Switch / Button models with their matched art.
     // Floor mounts only (attach 0 / 1); walls and ceilings keep the box models (boxModel below).

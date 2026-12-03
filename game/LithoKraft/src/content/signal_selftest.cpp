@@ -24,6 +24,7 @@
 #include "signal_overflow_u8_selftest.h"  // 2026-12-03: per-component overflow / saturation tests (Master Chief)
 #include "signal_plane_selftest.h"  // 2026-12-02: uint8 signal plane, x4 conversion, role migration, Pulsor relay flag
 #include "memor_plane_selftest.h"  // 2026-12-02: Memor memory copy vs plane copy
+#include "catchor_u8_selftest.h"  // 2026-12-03: Catchor v2 sample-and-hold (flag on)
 #include "trace_ramp_selftest.h"  // 2026-12-02 (stage 6): 256-shade wire ramp maths
 #include "wire_level_selftest.h"  // 2026-12-02 (stage 7): wire level carrier (shade + 2 fine bits in the mode byte)
 #include "litho_parity_selftest.h"  // 2026-12-02: compiled (LithoIR) path vs interpreter, same world
@@ -2437,12 +2438,13 @@ int runSignalSelfTest() {
       check(held == 64 && r.v(3, 3) == 64, "ROADMAP-7 catchor: a read-mode thresholdor reads the caught value (64), steady while the input holds the match");
       r.put(0, 3, kAir);
       r.run(6);
-      check(r.v(3, 3) == 0, "ROADMAP-7 catchor: input gone -> level 0 -> thresholdor off");
+      // Flag on (Catchor v2, 2026-12-03): the front HOLDS the written value until the next completed write, so the read level stays (shade 64).
+      check(kSignalU8 ? r.v(3, 3) == 64 : r.v(3, 3) == 0, "ROADMAP-7 catchor: input gone -> flag off level 0 -> thresholdor off; flag on the held value stays (v2 hold)");
       // Read mode off: the Catchor's one-shot pulse only (never steady).
       Rig q; q.put(2, 3, kCatchor, makeState(64, 0, 3)); q.put(3, 3, kThresholdor, makeState(0, RE)); q.put(4, 3, kRedTrace);
       q.put(1, 3, kRedTrace); q.put(0, 3, kRedTorch);
       q.run(32);
-      check(q.v(3, 3) == 0, "ROADMAP-7 catchor: read mode off -> no steady level (old behaviour)");
+      check(kSignalU8 ? q.v(3, 3) == 64 : q.v(3, 3) == 0, "ROADMAP-7 catchor: read mode off -> flag off no steady level (old behaviour); flag on the front holds (v2)");
     }
     {
       // Comparator clock at 32 TPS: Timer Buffer loop, step 2, reload 15 -> period (15 + 1) * 2 =
@@ -4827,6 +4829,7 @@ int runSignalSelfTest() {
   fails += runSatU8SelfTest();  // 2026-12-02: signal_sat_u8.h exhaustive saturation tests (signal_sat_u8_selftest.h)
   fails += runOverflowU8SelfTest();  // 2026-12-03: per-component overflow tests, [KNOWN] cases count as neither (signal_overflow_u8_selftest.h)
   fails += runSignalPlaneSelfTest();  // 2026-12-02: plane / conversion / role migration / Pulsor flag (signal_plane_selftest.h)
+  fails += runCatchorU8SelfTest();  // 2026-12-03: Catchor v2 behaviour, sim hold, import, worker-count hash (catchor_u8_selftest.h)
   fails += runMemorPlaneSelfTest();  // 2026-12-02: Memor copies agree after a settle and an import (memor_plane_selftest.h)
   fails += runLithoParitySelfTest();  // 2026-12-02: LithoIR vs interpreter parity (skips while the flag-on chip path is off)
   fails += runTraceRampSelfTest();  // 2026-12-02 (stage 6): 256-shade wire ramp (trace_ramp.h), written, not yet run

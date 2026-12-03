@@ -136,7 +136,14 @@ bool cSignalSim::importState(const std::vector<uint8_t>& b) {
 void cSignalSim::resyncMemorLevels(ChunkMap& w) {
   levelResync_ = false;
   const cCompBehavior* memor = cBehaviorCatalog::get().component(kMemor);
+  const cCompBehavior* catchor = cBehaviorCatalog::get().component(kCatchor);
   for (const auto& [k, c] : comps_) {
+    if (c.behavior == catchor) {  // 2026-12-03: a Catchor's held value lives in memory (history); its plane byte is the copy
+      int cx, cy, cz; unpackPos(k, cx, cy, cz);
+      const int held = c.mem.beacon ? int(c.mem.history) : 0;
+      if (int(w.getSignal(cx, cy, cz)) != held) w.setSignal(cx, cy, cz, lkClampU8I32(int32_t(held)));
+      continue;
+    }
     if (c.behavior != memor) continue;
     int x, y, z; unpackPos(k, x, y, z);
     // Same rule as cMemor::tick: history is the level; 0 with a value set is a pre-v4 cell (x4).
@@ -1836,6 +1843,14 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
       const int nx = x + kDirX[d], nz = z + kDirZ[d];
       if (roleOf(blockRegistry().def(w.get(nx, y, nz))) == SimRole::Repeator && stFacing(w.getState(nx, y, nz)) == dirBack(d))
         in.repSides = uint8_t(in.repSides | (1u << d));
+    }
+  }
+  if constexpr (kSignalU8) {
+    if (role == SimRole::Catchor) {  // 2026-12-03 (JD): the data line is the left side; "wired" = something can drive it
+      const int ld = dirLeft(stFacing(w.getState(x, y, z)));
+      const int nx = x + kDirX[ld], nz = z + kDirZ[ld];
+      const SimRole nr = roleOf(blockRegistry().def(w.get(nx, y, nz)));
+      in.dataWired = nr == SimRole::Wire || nr == SimRole::Torch || comps_.contains(packPos(nx, y, nz));
     }
   }
   if (role == SimRole::Pushor) {  // 2026-12-02 (JD): direct soft / hard power only. No QC / block-above / two-high / diagonal / BUD.

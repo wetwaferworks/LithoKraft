@@ -341,8 +341,33 @@ static inline int runOverflowU8SelfTest() {
     cx.check("memor", clear, "a side rising edge clears any stored value to 0");
   }
 
-  // ---- Catchor: match setting is a x4 setting (JD 5:58 PM): press p catches level min(4p, 255) on, p off.
+  // ---- Catchor. Flag on (v2, JD go 2026-12-03): channel 1..255, a fresh block starts on 1 and each Alt+Use adds 1 (wrapping), the
+  // back level must EQUAL the channel; with no data line wired the matched level is held and reaches the front 6 ticks in.
+  // Flag off: match setting is a x4 setting (JD 5:58 PM): press p catches level min(4p, 255) on, p off.
   if (const cCompBehavior* c = cat.get("catchor")) {
+    if constexpr (kSignalU8) {
+      bool each = true, top = false;
+      int firstBad = -1;
+      for (int p = 0; p <= 254; ++p) {
+        ComponentMemory m{};
+        CellState st = ovfPressAlt(c, makeState(0, f), m, p);
+        const int want = p + 1;
+        ComponentInputs in = red();
+        in.side[size_t(B)] = 0;
+        tick1(c, st, m, in);
+        in.side[size_t(B)] = want;
+        ComponentStep s{};
+        for (int t = 0; t < 6; ++t) s = tick1(c, st, m, in);
+        const bool ok = m.channel == want && s.out == want;
+        each = each && ok;
+        if (!ok && firstBad < 0) firstBad = p;
+        if (s.out == K) top = true;
+      }
+      char msg[200];
+      std::snprintf(msg, sizeof msg, "channel p + 1 (p Alt+Use presses from a fresh block) catches level p + 1 exactly and holds it after 6 ticks, p = 0..254; first bad p %d", firstBad);
+      cx.check("catchor", each, std::string("U8 GATE: ") + msg);
+      cx.check("catchor", top, "U8 GATE: the top channel (255) catches a full-strength kMaxSignal input");
+    } else {
     bool each = true, top = false;
     int firstBad = -1;
     for (int p = 1; p <= 64; ++p) {
@@ -364,6 +389,7 @@ static inline int runOverflowU8SelfTest() {
                   kSignalU8 ? "min(4p, 255)" : "p", firstBad);
     cx.check("catchor", each, std::string(kSignalU8 ? "U8 GATE: " : "") + msg);
     cx.check("catchor", top, std::string(kSignalU8 ? "U8 GATE: " : "") + "the top match setting catches a full-strength kMaxSignal input");
+    }
   }
 
   // ---- Fusor (breaker): threshold is a x4 setting; at max a full 255 never trips.
