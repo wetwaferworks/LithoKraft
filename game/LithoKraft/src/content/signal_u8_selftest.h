@@ -14,6 +14,7 @@
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/component.h"
 #include "lithokraft/content/signal.h"
+#include "lithokraft/content/signal_plane.h"  // lkWireStrength: the plane (on) or the state bits (off)
 #include "lithokraft/content/signal_range.h"
 #include "lithokraft/content/signal_world.h"
 #include "litholattice/sim/timing_handshake.h"
@@ -208,9 +209,12 @@ inline int runSignalU8SelfTest() {
     auto hash = [&](ChunkMap& w, cSignalSim&) {
       u8test::Hasher h;
       for (int x = 0; x < 112; ++x)
-        for (int yy = y - 1; yy <= y; ++yy) { h.mix(uint64_t(w.get(x, yy, 2))); h.mix(uint64_t(w.getState(x, yy, 2))); }
-      v1 = stValue(w.getState(1, y, 2)); v64 = stValue(w.getState(64, y, 2));
-      v65 = stValue(w.getState(65, y, 2)); v100 = stValue(w.getState(100, y, 2));
+        for (int yy = y - 1; yy <= y; ++yy) {
+          h.mix(uint64_t(w.get(x, yy, 2))); h.mix(uint64_t(w.getState(x, yy, 2)));
+          if constexpr (kSignalU8) h.mix(uint64_t(w.getSignal(x, yy, 2)));  // flag on: wire strength lives in the plane, so it is part of the hash
+        }
+      v1 = lkWireStrength(w, 1, y, 2); v64 = lkWireStrength(w, 64, y, 2);  // flag on: plane bytes (255 scale); off: state bits, unchanged
+      v65 = lkWireStrength(w, 65, y, 2); v100 = lkWireStrength(w, 100, y, 2);
       return h.h;
     };
     uint64_t hs[5]{};
@@ -257,8 +261,11 @@ inline int runSignalU8SelfTest() {
     int seam[3] = {-1, -1, -1};
     auto hash = [&](ChunkMap& w, cSignalSim&) {
       u8test::Hasher h;
-      for (int x = 0; x < 32; ++x) { h.mix(uint64_t(w.get(x, y, 2))); h.mix(uint64_t(w.getState(x, y, 2))); }
-      seam[0] = stValue(w.getState(15, y, 2)); seam[1] = stValue(w.getState(16, y, 2)); seam[2] = stValue(w.getState(17, y, 2));
+      for (int x = 0; x < 32; ++x) {
+        h.mix(uint64_t(w.get(x, y, 2))); h.mix(uint64_t(w.getState(x, y, 2)));
+        if constexpr (kSignalU8) h.mix(uint64_t(w.getSignal(x, y, 2)));  // flag on: the plane is part of the seam hash
+      }
+      seam[0] = lkWireStrength(w, 15, y, 2); seam[1] = lkWireStrength(w, 16, y, 2); seam[2] = lkWireStrength(w, 17, y, 2);
       return h.h;
     };
     for (int variant = 0; variant < 2; ++variant) {
