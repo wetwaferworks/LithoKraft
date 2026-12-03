@@ -7,9 +7,9 @@
 namespace lithokraft::components {
 ComponentStep cFusorSum::tick(const ComponentInputs& in, CellState st, ComponentMemory&) const {
   const int f = stFacing(st);
-  const int back = std::min(std::max(in.back(f), int(in.switchIn)), kMaxSignal);
+  const int back = lkPinMin(std::max(in.back(f), int(in.switchIn)));
   // 2026-11-04 (JD): back + BOTH sides (was back + the strongest side), capped at 64.
-  const int out = std::min(back + std::min(in.left(f), kMaxSignal) + std::min(in.right(f), kMaxSignal), kMaxSignal);
+  const int out = std::min(back + lkPinMin(in.left(f)) + lkPinMin(in.right(f)), kMaxSignal);
   return lkLevelStep({out, 0, makeState(out, f, 0, out > 0)}, out);
 }
 std::string cFusorSum::describe(const BlockDef& d, CellState s) const {

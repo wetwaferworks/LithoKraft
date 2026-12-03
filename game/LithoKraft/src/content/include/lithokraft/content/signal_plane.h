@@ -56,6 +56,17 @@ inline constexpr int kReloadMax = kSignalU8 ? 255 : kMaxSignal;
 /// Dialor, Latchor, Catchor and Fusor set-points stay 0..64 positions in CellState in both builds. On, position p drives
 /// the level lkSetPointLevel(p) = p x 4 saturating (64 -> 255), the scale SGNL v4 gives old saves.
 inline constexpr int kSetPointMax = kSignalU8 ? 64 : kMaxSignal;
+
+/// Component pin inputs (MCSL-8 #5, 2026-12-03). On: clamp to 0..255 so an out-of-range or negative input can
+/// never wrap or narrow. Off: the old expression unchanged (lkPinIn = identity, lkPinMin = std::min(v, kMaxSignal)).
+inline int lkPinIn(int v) {
+  if constexpr (kSignalU8) return int(lkClampU8I32(int32_t(v)));
+  else return v;
+}
+inline int lkPinMin(int v) {
+  if constexpr (kSignalU8) return int(lkClampU8I32(int32_t(v)));
+  else return v < kMaxSignal ? v : kMaxSignal;
+}
 inline int lkSetPointLevel(int p) {
   if constexpr (kSignalU8) return int(lkStrengthV3ToV4(lkClampU8I32(int32_t(p))));
   else return p;

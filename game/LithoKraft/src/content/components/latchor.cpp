@@ -23,7 +23,7 @@ ComponentStep cLatchor::tick(const ComponentInputs& in, CellState st, ComponentM
   static const bool match = [] { const char* e = std::getenv("LL_LATCHOR_MATCH"); return !(e && e[0] == '0'); }();
   if (match) {
     const int v = configured(st), lv = lkSetPointLevel(v);  // 8-bit Trace: set-point position -> level
-    const bool hit = in.back(f) == lv;
+    const bool hit = lkPinIn(in.back(f)) == lv;
     m.prevIn = hit;
     return lkPublishLevel({hit ? lv : 0, 0, encodeLatchor(v, f, hit)}, hit ? lv : 0);
   }

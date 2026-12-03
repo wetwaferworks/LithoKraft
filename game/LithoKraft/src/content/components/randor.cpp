@@ -10,7 +10,7 @@ namespace lithokraft::components {
 ComponentStep cRandor::tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const {
   const int f = stFacing(st);
   const int n = std::clamp(in.back(f), std::max(randor::kLow, 1), kMaxSignal);
-  const int clock = std::max(in.left(f), in.right(f));
+  const int clock = lkPinIn(std::max(in.left(f), in.right(f)));
   static const bool kNoRepeat = [] { const char* e = std::getenv("LL_RANDOR_NOREPEAT"); return !(e && e[0] == '0'); }();  // kill: =0
   // PlayN (JD 11-05): every fresh clock edge re-rolls: a rise from 0, or a new non-zero clock value. LL_RANDOR_FRESH=0 kill.
   static const bool kFreshClk = [] { const char* e = std::getenv("LL_RANDOR_FRESH"); return !(e && e[0] == '0'); }();

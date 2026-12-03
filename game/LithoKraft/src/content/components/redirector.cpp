@@ -10,7 +10,7 @@ CellState cRedirectorSelect::withSelected(CellState s, int sel) {
 }
 ComponentStep cRedirectorSelect::tick(const ComponentInputs& in, CellState st, ComponentMemory&) const {
   const int f = stFacing(st), sel = selected(st);
-  const int v = sel == kLeft ? in.left(f) : sel == kRight ? in.right(f) : in.back(f);
+  const int v = lkPinIn(sel == kLeft ? in.left(f) : sel == kRight ? in.right(f) : in.back(f));
   const int out = std::clamp(v, 0, kMaxSignal);
   return lkLevelStep({out, 0, makeState(out, f, sel, out > 0)}, out);
 }

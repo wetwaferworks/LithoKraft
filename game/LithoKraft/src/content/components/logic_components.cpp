@@ -50,7 +50,7 @@ class cRepeator final : public cCompBehavior {
     // PlayN (JD 11-05 Randor chain): a NEW non-zero input value is a fresh edge: one 0 bit in the line, so the
     // output dips for one tick and rises again (downstream clocks see a rising edge). LL_REP_FRESH=0 kill.
     static const bool kFresh = [] { const char* e = std::getenv("LL_REP_FRESH"); return !(e && e[0] == '0'); }();
-    const int bv = std::max(in.back(f), int(in.switchIn));
+    const int bv = lkPinIn(std::max(in.back(f), int(in.switchIn)));
     const bool fresh = kFresh && bv > 0 && m.lastIn > 0 && bv != m.lastIn;
     m.lastIn = uint8_t(std::min(bv, 255));
     line = (line << 1) | ((bv > 0 && !fresh) ? 1u : 0u);  // 2026-10-31: Switch direct
@@ -114,18 +114,18 @@ class cThresholdor final : public cCompBehavior {
   static bool readMode(CellState s) { return (stAux(s) & kRead) != 0; }
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory&) const override {
     const int f = stFacing(st), keep = stAux(st) & kRead;
-    int back = in.back(f);
-    if (readMode(st)) back = std::max(back, in.level[dirBack(f)]);
+    int back = lkPinIn(in.back(f));
+    if (readMode(st)) back = std::max(back, lkPinIn(in.level[dirBack(f)]));
     if (subtract(st)) {
-      const int v = std::min(back, kMaxSignal);
-      const int side = std::min(std::max(in.left(f), in.right(f)), kMaxSignal);
+      const int v = lkPinMin(back);
+      const int side = lkPinMin(std::max(in.left(f), in.right(f)));
       const int out = std::max(0, v - side);
       return lkLevelStep({out, 0, makeState(out, f, kSubtract | keep, out > 0)}, out);
     }
     // SW-H2: pass-through outputs copy the input value — clamp it here (and at
     // the sim's sampling point) so a disk-loaded 65..127 wire value can never
     // propagate into an output. In-range values are untouched.
-    const int v = std::min(back, kMaxSignal), lo = in.left(f), hi = in.right(f);
+    const int v = lkPinMin(back), lo = lkPinIn(in.left(f)), hi = lkPinIn(in.right(f));
     const bool pass = (lo > 0 && hi > 0) ? (v >= std::min(lo, hi) && v <= std::max(lo, hi)) : v >= std::max(lo, hi);
     const int out = (pass && v > 0) ? v : 0;
     // 2026-10-25 (JD, CloudAtlas readout top): in compare mode the state value carries the BACK
@@ -249,7 +249,7 @@ class cRedirector final : public cCompBehavior {
       const int a = in.back(f);
       const int b = in.right(f);
       const int ctrl = in.left(f);
-      const int out = std::min(ctrl > 0 ? b : a, kMaxSignal);
+      const int out = lkPinMin(ctrl > 0 ? b : a);
       return lkLevelStep({out, 0, makeState(out, f, stAux(st), out > 0)}, out);
     }
     const int bf = blueFront(st);
@@ -263,7 +263,7 @@ class cRedirector final : public cCompBehavior {
     }
     if (st & kRedOff) red = 0;
     if (st & kBlueOff) blue = 0;
-    red = std::min(red, kMaxSignal); blue = std::min(blue, kMaxSignal);  // SW-H2 clamp (pass-through lanes)
+    red = lkPinMin(red); blue = lkPinMin(blue);  // SW-H2 clamp (pass-through lanes)
     const int v = std::max(red, blue);
     return lkLevelStep({red, blue, CellState(makeState(v, f, stAux(st), v > 0) | keep(st))}, v);
   }
@@ -303,7 +303,7 @@ class cPulsor final : public cCompBehavior {
  public:
   int delayTicks(CellState, int64_t, uint64_t) const override { return 1; }  // 2026-11-04 (JD t4304u)
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int f = stFacing(st), data = std::min(in.back(f), kMaxSignal), clock = std::max(in.left(f), in.right(f));  // SW-H2: data is passed through as the pulse strength
+    const int f = stFacing(st), data = lkPinMin(in.back(f)), clock = lkPinIn(std::max(in.left(f), in.right(f)));  // SW-H2: data is passed through as the pulse strength
     // 2026-11-01 (JD): relay mode. With no clock on either side, a rising edge on the back (any strength,
     // 1 included) is ARMED (prevSide = its value) and re-emitted NEXT tick as a one-tick pulse of the same
     // value (no hold). The output comes from memory, so the same-tick settle cannot cascade a chain in one
@@ -350,7 +350,7 @@ class cMemor final : public cCompBehavior {
   int delayTicks(CellState, int64_t, uint64_t) const override { return 8; }  // PlayB (JD t4331u): 8 ticks (was 16)
   bool quiescent(CellState, const ComponentMemory&) const override { return true; }  // pure in inputs + edges
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int f = stFacing(st), v = std::min(in.back(f), kMaxSignal), side = std::max(in.left(f), in.right(f));  // SW-H2: v is stored and re-emitted
+    const int f = stFacing(st), v = lkPinMin(in.back(f)), side = lkPinIn(std::max(in.left(f), in.right(f)));  // SW-H2: v is stored and re-emitted
     // 8-bit Trace (on): the stored level lives in m.history (a full byte, saved in SGNL and copied with the
     // settle snapshots); the state keeps only its palette shade. history 0 with a non-zero value is a pre-v4
     // cell: its old 0..64 value is read x4 like every other v3 strength. Off: the value bits, as before.
@@ -407,7 +407,7 @@ class cCatchor final : public cCompBehavior {
     if ((aux & 3) != 3) {
       const int inDir = (f + 2) & 3;
       // 2026-11-01 (JD, PlayK): a Repeator whose front faces the input side feeds it directly (any colour).
-      if (in.ch[inDir] == ((aux & 4) ? 2 : 1) || ((in.repSides >> inDir) & 1)) v = std::min(in.side[inDir], kMaxSignal);  // SW-H2 clamp
+      if (in.ch[inDir] == ((aux & 4) ? 2 : 1) || ((in.repSides >> inDir) & 1)) v = lkPinMin(in.side[inDir]);  // SW-H2 clamp
     }
     const bool hit = match > 0 && v == level;
     const bool fire = hit && !m.prevIn;
@@ -461,7 +461,7 @@ class cSignalTransmittor final : public cCompBehavior {
       col = (aux & 4) ? 2 : 1;
     } else if ((aux & 3) != 3) {
       const int inDir = (f + 2) & 3;
-      if (in.ch[inDir] == ((aux & 4) ? 2 : 1)) { v = std::min(in.side[inDir], kMaxSignal); col = in.ch[inDir]; }  // SW-H2: v is broadcast as the strength
+      if (in.ch[inDir] == ((aux & 4) ? 2 : 1)) { v = lkPinMin(in.side[inDir]); col = in.ch[inDir]; }  // SW-H2: v is broadcast as the strength
     }
     const bool active = v > 0;
     return {v, col, makeState(stValue(st), f, aux, active)};
@@ -489,7 +489,7 @@ class cSignalTransmittor final : public cCompBehavior {
 class cSignalReceivor final : public cCompBehavior {
  public:
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int v = std::min(in.radioIn, kMaxSignal);  // SW-H2: received strength is passed through to the wire
+    const int v = lkPinMin(in.radioIn);  // SW-H2: received strength is passed through to the wire
     const bool active = v > 0;
     return {v, int(in.radioCol), makeState(stValue(st), stFacing(st), stAux(st), active)};
   }
@@ -513,7 +513,7 @@ class cSignalReceivor final : public cCompBehavior {
 class cDish final : public cCompBehavior {
  public:
   ComponentStep tick(const ComponentInputs& in, CellState st, ComponentMemory& m) const override {
-    const int v = std::min(in.radioIn, kMaxSignal);  // SW-H2: received strength is passed through to the wire
+    const int v = lkPinMin(in.radioIn);  // SW-H2: received strength is passed through to the wire
     const bool active = v > 0;
     return {v, int(in.radioCol), makeState(stValue(st), stFacing(st), stAux(st), active)};
   }
@@ -572,7 +572,7 @@ class cPortor final : public cCompBehavior {
       // Input: capture the signal value for the chip to use
       int v = 0;
       for (int d = 0; d < 4; ++d)
-        if (in.ch[d] == 1 || in.ch[d] == 2) { v = std::min(in.side[d], kMaxSignal); break; }  // SW-H2 clamp
+        if (in.ch[d] == 1 || in.ch[d] == 2) { v = lkPinMin(in.side[d]); break; }  // SW-H2 clamp
       m.out = v;
     }
     return {0, 0, st};
@@ -620,7 +620,7 @@ class cFusor final : public cCompBehavior {
     const bool rst = in.muxSides != 0 && in.muxOn;
     if (rst && !m.prevSide) tripped = false;
     m.prevSide = rst ? 1 : 0;
-    const int v = std::min(in.back(f), kMaxSignal);  // SW-H2: v is passed through unless tripped
+    const int v = lkPinMin(in.back(f));  // SW-H2: v is passed through unless tripped
     bool newTripped = tripped;
     if (!tripped && v > threshold) newTripped = true;  // overload! trip
     const int out = newTripped ? 0 : v;  // pass through unless tripped
