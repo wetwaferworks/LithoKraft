@@ -54,8 +54,8 @@ void cMeshPipeline::perMeshParams() {
   {
     uint32_t nRed = 0, nBlue = 0;
     for (size_t i = 0; i < out_.verts.size(); i += 4) {
-      nRed += out_.verts[i].mode == kShadeStripTint0;
-      nBlue += out_.verts[i].mode == kShadeStripTint1;
+      nRed += (out_.verts[i].mode & kShadeModeMask) == kShadeStripTint0;
+      nBlue += (out_.verts[i].mode & kShadeModeMask) == kShadeStripTint1;
     }
     const float rgb[3] = {out_.pulseP1[0], out_.pulseP1[1], out_.pulseP1[2]};
     traceMixPulseColor(nRed, nBlue, rgb, out_.pulseP1);

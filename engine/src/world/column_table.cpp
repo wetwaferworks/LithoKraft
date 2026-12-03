@@ -281,6 +281,7 @@ void gatherPinned(MeshInput& out) {
     for (size_t i = 0; i < own->matPalette.size() && i < 256; ++i) out.matPalette[i] = own->matPalette[i];
   }
   out.text.clear();
+  out.sig.clear();  // 8-bit Trace (stage 7): exact plane bytes, filled below only where a plane exists
   if (own)
     for (const auto& [k, t] : own->cellText) {
       const int y = int(k >> 8);
@@ -313,6 +314,10 @@ void gatherPinned(MeshInput& out) {
               out.id[i] = b;
               out.st[i] = s ? s->data.shownState(size_t(si)) : 0;  // M9: apron state from the snapshots too (8-bit Trace: plane shown as palette shade)
               out.mat[i] = s ? s->data.materialFlat(size_t(si)) : 0;
+              if (s && !s->data.signal.empty() && s->data.signal[size_t(si)]) {  // stage 7: same rule as snapshotForMeshingInto
+                if (out.sig.empty()) out.sig.assign(size_t(kMeshPadVolume), uint8_t(0));
+                out.sig[size_t(i)] = s->data.signal[size_t(si)];
+              }
             }
       }
 }
@@ -332,7 +337,7 @@ bool sameMeshInput(const MeshInput& a, const MeshInput& b) {
     return false;
   if (a.matPaletteSize != b.matPaletteSize || std::memcmp(a.matPalette, b.matPalette, sizeof(uint16_t) * std::min<size_t>(a.matPaletteSize, 256)))
     return false;
-  return a.text == b.text;
+  return a.text == b.text && a.sig == b.sig;
 }
 
 void pinForMeshingInto(const ChunkMap& w, const cBlockReg& reg, int cx, int sy, int cz, uint32_t epoch, uint64_t seq,

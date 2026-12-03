@@ -1826,11 +1826,11 @@ void cSoftwareRenderer::renderFlatQuads(const PackedVertex* verts, size_t count,
         sc[k][2] = out[k][2] * iw;
         sc[k][3] = out[k][3];
       }
-      const uint32_t ccol = faceColor(verts[i].faceAo & 0x7, verts[i].value, verts[i].mode);
+      const uint32_t ccol = faceColor(verts[i].faceAo & 0x7, verts[i].value, (verts[i].mode & kShadeModeMask));
       for (int k = 1; k + 1 < outN; ++k) rasterizeTriangle(sc[0], sc[k], sc[k + 1], ccol);
       continue;
     }
-    uint32_t color = faceColor(verts[i].faceAo & 0x7, verts[i].value, verts[i].mode);
+    uint32_t color = faceColor(verts[i].faceAo & 0x7, verts[i].value, (verts[i].mode & kShadeModeMask));
     const float* v0 = &screen[i*4];
     const float* v1 = &screen[(i+1)*4];
     const float* v2 = &screen[(i+2)*4];
@@ -1867,7 +1867,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
   for (size_t qi = 0; qi < nq; ++qi) {
     const size_t i = qlist ? size_t(qlist[qi]) * 4 : qi * 4;
     if (i + 3 >= vertCount) continue;
-    if (tlBlendPass >= 0 && ((verts[i].mode == kShadeAlphaBlend) != (tlBlendPass == 1))) continue;  // Cortana 2026-10-15 1755
+    if (tlBlendPass >= 0 && (((verts[i].mode & kShadeModeMask) == kShadeAlphaBlend) != (tlBlendPass == 1))) continue;  // Cortana 2026-10-15 1755
     if (!quadVisible(i)) {
       // RND-H2 (2026-10-15): a quad crossing the near plane used to vanish
       // (any w <= 0 rejected the whole quad), so walls/floor beside the
@@ -1918,8 +1918,8 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
         sc[k][2] = out[k].c[2] * iw;
         sc[k][3] = out[k].c[3];
       }
-      const bool cfx = verts[i].mode == kShadeGroundPulse;
-      tlQuadMode = verts[i].mode; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
+      const bool cfx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
+      tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
       for (int k = 1; k + 1 < outN; ++k)
         rasterizeTriangleShaded(sc[0], sc[k], sc[k + 1], &out[0].s, &out[k].s, &out[k + 1].s, shader, cfx);
       continue;
@@ -1957,8 +1957,8 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
     // Ground pulse/traces tag: only kShadeGroundPulse quads of a mesh whose
     // baked params renderFrame supplied (direct renderMesh callers leave
     // groundFx_ zeroed, so their frames are unchanged).
-    const bool fx = verts[i].mode == kShadeGroundPulse;
-    tlQuadMode = verts[i].mode; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
+    const bool fx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
+    tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
     if (swP2(kP2Quad)) {  // Ginny (Argon) Pass 2 step 1: one setup + one row walk per quad
       const float* tv[2][3] = {{&screen[i*4], &screen[(i+1)*4], &screen[(i+2)*4]},
                                {&screen[i*4], &screen[(i+2)*4], &screen[(i+3)*4]}};
@@ -1995,7 +1995,7 @@ void cSoftwareRenderer::renderEntityVerts(const float* viewProj) {
   }
   for (size_t i = 0; i + 2 < count; i += 3) {
     if (!triVisible(i)) continue;
-    const uint32_t color = faceColor(verts[i].faceAo & 0x7, verts[i].value, verts[i].mode);
+    const uint32_t color = faceColor(verts[i].faceAo & 0x7, verts[i].value, (verts[i].mode & kShadeModeMask));
     rasterizeTriangle(&screen[i*4], &screen[(i+1)*4], &screen[(i+2)*4], color);
   }
 }
@@ -2252,10 +2252,10 @@ void cSoftwareRenderer::uploadChunkMesh(const ChunkMesh& mesh) {
     for (size_t q = 0; q + 3 < mesh.verts.size() && s.emit.size() < 64 * 6; q += 4) {
       const PackedVertex& v = mesh.verts[q];
       float r, g, b;
-      if (v.mode == kShadeEmissive) { r = 1.0f; g = 0.85f; b = 0.6f; }
-      else if (v.mode == kShadeStripTint0 && (v.value & 127) > 0) { r = 1.0f; g = 0.22f; b = 0.18f; }
-      else if (v.mode == kShadeStripTint1 && (v.value & 127) > 0) { r = 0.25f; g = 0.45f; b = 1.0f; }
-      else if (v.mode == kShadeTraceTint && ((v.value & 0x80) || ((llP2PerfOff() & 8) && v.value > 0))) { r = 1.0f; g = 0.35f; b = 0.3f; }  // 1520: lit bit only (Via slot index made every Via an emitter)
+      if ((v.mode & kShadeModeMask) == kShadeEmissive) { r = 1.0f; g = 0.85f; b = 0.6f; }
+      else if ((v.mode & kShadeModeMask) == kShadeStripTint0 && (v.value & 127) > 0) { r = 1.0f; g = 0.22f; b = 0.18f; }
+      else if ((v.mode & kShadeModeMask) == kShadeStripTint1 && (v.value & 127) > 0) { r = 0.25f; g = 0.45f; b = 1.0f; }
+      else if ((v.mode & kShadeModeMask) == kShadeTraceTint && ((v.value & 0x80) || ((llP2PerfOff() & 8) && v.value > 0))) { r = 1.0f; g = 0.35f; b = 0.3f; }  // 1520: lit bit only (Via slot index made every Via an emitter)
       else continue;
       float cx = 0, cy = 0, cz = 0;
       for (int k = 0; k < 4; ++k) { cx += mesh.verts[q + k].x; cy += mesh.verts[q + k].y; cz += mesh.verts[q + k].z; }

@@ -186,6 +186,16 @@ constexpr int signalPaletteIndex(int level) {
   return level <= 0 ? 0 : level >= 255 ? 64 : ((level + 2) >> 2) < 1 ? 1 : ((level + 2) >> 2);
 }
 
+/// 8-bit Trace WIRE carrier (stage 7, JD 2026-12-02): a wire face keeps its 0..64 shade byte exactly as today (shade in
+/// the low bits, bit 7 = baked LED readout), and the exact plane level rides in two spare bits of the vertex mode
+/// byte (bits 6..7, unused since the foliage LOD tags went) as `fine`. shade = ceil(level / 4) (0 only for level 0,
+/// 255 -> 64); fine = level - (4 * shade - 3) in 0..3 for shade >= 1. level = 4 * shade - 3 + fine (0..255, exact).
+constexpr int signalWireShade(int level) { return level <= 0 ? 0 : level >= 255 ? 64 : (level + 3) >> 2; }
+constexpr int signalWireFine(int level) { return level <= 0 ? 0 : level - (4 * signalWireShade(level) - 3); }
+constexpr int signalWireLevel(int shade, int fine) {
+  return shade <= 0 ? 0 : (4 * shade - 3 + fine) > 255 ? 255 : (4 * shade - 3 + fine);
+}
+
 struct SubChunk {
   VoxelPalette blocks{kSubChunkVolume};
   std::array<CellState, kSubChunkVolume> state{};  // see CellState helpers in block.h

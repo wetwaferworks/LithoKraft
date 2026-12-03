@@ -26,6 +26,16 @@ constexpr TraceRampPos traceRampPos(int level) {
   return {lo, lo < 64 ? lo + 1 : 64, w};
 }
 
+/// The position the WIRE shader uses for a lit wire (level >= 1): the same split, but never below entry 1, because entry 0
+/// is the ramp's red start and today's lit wires start at entry 1 (level 0 = unpowered keeps its own dark look, outside
+/// the ramp). Mirrors wireRamp256() in chunk_shading.glsl: num = max(level * 64, 255).
+constexpr TraceRampPos traceRampLitPos(int level) {
+  const int l = level < 1 ? 1 : level > 255 ? 255 : level;
+  const int num = l * 64 < 255 ? 255 : l * 64;
+  const int lo = num / 255, w = num % 255;
+  return {lo, lo < 64 ? lo + 1 : 64, w};
+}
+
 /// One blended texel: palette row (kTraceRampEntries colours, 0xAARRGGBB) at a plane level, rounding to nearest.
 inline uint32_t traceRampBlend(const uint32_t* row65, int level) {
   const TraceRampPos p = traceRampPos(level);

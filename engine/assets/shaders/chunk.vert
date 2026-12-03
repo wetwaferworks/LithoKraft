@@ -37,7 +37,7 @@ void main() {
   vAO = float((aInfo.z >> 3u) & 3u) / 3.0;
   vRot = int((aInfo.z >> 5u) & 3u);
   vUV = vec2(aInfo.xy) / 16.0;
-  vLayer = int(aInfo.w | (aLayerHi << 8u)); vVal = int(aShade.x); vMode = int(aShade.y & 63u);
+  vLayer = int(aInfo.w | (aLayerHi << 8u)); vVal = int(aShade.x) | (int((aShade.y >> 6u) & 3u) << 8); vMode = int(aShade.y & 63u);  // 8-bit Trace wires (stage 7): mode bits 6..7 -> vVal bits 8..9 (0 for everything else)
   // Readout drop (JD 2026-11-16): value readouts are meshed one 1/16 step above the model top.
   // Drop their +Y faces 3/64 so they sit 1/64 above it (2 px at 128), the same as the software
   // renderer's transformVertex and world-Y lighting. Modes: 15 = kShadeReadout, 19/20/21 =

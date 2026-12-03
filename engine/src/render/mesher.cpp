@@ -468,7 +468,9 @@ void MeshWriter::face(const CustomBlock& cell, int f, const int lo[3], const int
   static const int full[4] = {3, 3, 3, 3};
   const int blk[3] = {cell.x * 16, cell.y * 16, cell.z * 16};
   const int mn[3] = {blk[0] + lo[0], blk[1] + lo[1], blk[2] + lo[2]}, mx[3] = {blk[0] + hi[0], blk[1] + hi[1], blk[2] + hi[2]};
-  emitFace(out_, f, mn, mx, blk, full, lookOf(material, look.mode, look.value, uint8_t(rot)));
+  Look lk = lookOf(material, look.mode, look.value, uint8_t(rot));
+  lk.mode = uint8_t(lk.mode | ((look.fine & 3) << 6));  // 8-bit Trace wires (stage 7): fine level bits ride in mode bits 6..7
+  emitFace(out_, f, mn, mx, blk, full, lk);
 }
 
 // Cortana 2026-10-16 [ENGINE]: free-corner quad for sloped custom shapes (ramps). Never merged by
@@ -476,7 +478,8 @@ void MeshWriter::face(const CustomBlock& cell, int f, const int lo[3], const int
 void MeshWriter::quad(const CustomBlock& cell, const int p[4][3], const int uv[4][2], int lightFace,
                       const FaceMaterial& material, FaceLook look) {
   const int blk[3] = {cell.x * 16, cell.y * 16, cell.z * 16};
-  const Look lk = lookOf(material, look.mode, look.value, 0);
+  Look lk = lookOf(material, look.mode, look.value, 0);
+  lk.mode = uint8_t(lk.mode | ((look.fine & 3) << 6));  // 8-bit Trace wires (stage 7)
   for (int c = 0; c < 4; ++c) {
     PackedVertex v{uint16_t(blk[0] + p[c][0]), uint16_t(blk[1] + p[c][1]), uint16_t(blk[2] + p[c][2]),
                    inRect(uv[c][0], lk.uv.u0, lk.uv.u1), inRect(uv[c][1], lk.uv.v0, lk.uv.v1),

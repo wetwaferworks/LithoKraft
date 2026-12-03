@@ -1159,7 +1159,7 @@ class cGL33Renderer final : public IRenderer {
     }
     u1("uRepMask", bindings_.pipMask); u1("uMemMask", bindings_.cellMask);
     for (size_t c = 0; c < 2; ++c) u1(arr("uDot", c), bindings_.stripDot[c]);
-    u1("uDigits", bindings_.debugDigits);
+    u1("uDigits", bindings_.debugDigits); u1("uWireU8", bindings_.wireU8);
     for (size_t k = 0; k < 4; ++k) u1(arr("uLeafGlow", k), bindings_.leafGlow[k]);  // 2026-10-16 crystal twinkle
     for (size_t k = 0; k < 32; ++k) u1(arr("uTintMask", k), bindings_.tintMask[k]);  // 2026-10-16 kShadeTraceTint
     for (size_t i = 0; i < animations_.size(); ++i) {

@@ -18,6 +18,9 @@ namespace litholattice {
 struct FaceLook {
   uint8_t mode = kShadeTex;
   uint8_t value = 0;
+  /// 8-bit Trace wires (stage 7): the two low bits of the exact plane level (0 everywhere else); the mesher stores
+  /// them in vertex mode bits 6..7 (kShadeModeMask keeps readers of the real mode unaffected).
+  uint8_t fine = 0;
 };
 
 /// A Shape::Custom cell being meshed: its id, state and read access to its 1-cell neighbourhood.
@@ -29,6 +32,8 @@ struct CustomBlock {
   CellState state = 0;
   int x = 0, y = 0, z = 0;  ///< cell inside the sub-chunk (0..15)
   BlockId neighbor(int dx, int dy, int dz) const { return in.id[meshPadIndex(x + 1 + dx, y + 1 + dy, z + 1 + dz)]; }
+  /// 8-bit Trace (stage 7): this cell's exact plane byte (0 when the flag is off or the cell carries no signal).
+  uint8_t signalLevel() const { return in.sigAt(meshPadIndex(x + 1, y + 1, z + 1)); }
   CellState neighborState(int dx, int dy, int dz) const { return in.st[meshPadIndex(x + 1 + dx, y + 1 + dy, z + 1 + dz)]; }
   BlockDef def() const { return blocks.def(id); }  // by value: cBlockReg::def() returns by value
 };

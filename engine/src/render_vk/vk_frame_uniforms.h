@@ -22,7 +22,7 @@ struct FrameUniforms {
   Std140Float animFrameMs[8];
   Std140Int animSequence[64];
   Std140Int stripDot[2];
-  int32_t digits, pad1[3];
+  int32_t digits, wireU8, pad1[2];
   float pulseTime = 0, pulseOn = 1, pulsePad[2]{};  ///< wafer ground pulse (JD 2026-10-11)
   float traceTime = 0, traceOn = 1, tracePad[2]{};  ///< wafer ground traces (JD 2026-10-11)
   Std140Int leafGlow[4];                          ///< 2026-10-16 crystal twinkle: glow mask layers

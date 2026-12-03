@@ -180,6 +180,43 @@ const float PROC_GLOW_GAIN = 1.35;  // wafer trace energy into the bloom target
 #define HEARTBEAT_GLOW_GAIN PROC_GLOW_GAIN
 #endif
 #endif
+// 8-bit Trace wires (stage 7, uWireU8 != 0 only). The vertex shaders keep the baked shade/flag byte as it always was
+// (vVal bits 0..6 = shade 0..64, bit 7 = baked LED readout) and put the level's two low bits in vVal bits 8..9, so the
+// exact plane level is 4 * shade - 3 + fine (0 stays 0). Mirrors signalWireLevel() in world/chunk.h.
+int wireLevel8() {
+  int sh = vVal & 127;
+  return sh <= 0 ? 0 : min(255, 4 * sh - 3 + ((vVal >> 8) & 3));
+}
+// The 256-shade ramp: the same two-fetch blend of the existing 65-wide palette row that trace_ramp.h defines
+// (traceRampLitPos / traceRampBlend), so no extra GPU data. Lit levels start at entry 1 (entry 0 is the ramp's red start).
+vec3 wireRamp256(int row, int lvl) {
+  int num = max(lvl * 64, 255), lo = num / 255;
+  float w = float(num - lo * 255) / 255.0;
+  vec3 ca = texelFetch(uPal, ivec2(lo, row), 0).rgb, cb = texelFetch(uPal, ivec2(min(lo + 1, 64), row), 0).rgb;
+  return mix(ca, cb, w);
+}
+// The 8-bit readout: the TRUE 0..255 level as 1..3 purple LED digits from the debug digit tile (5 x 2 glyphs of 12 x 18
+// in 64ths, 12 px glyph + 1 px gap = 38 px for 3 digits, inside the 64 px tile), centred on the node over a dark plate
+// that covers the baked 0..64 number (plate half-size 21 x 11 px; the baked number's exact box is art, see the notes).
+vec3 wireReadout3(vec3 base, vec2 tuv, int lvl) {
+  vec2 p = (tuv - 0.5) * 64.0;
+  const vec3 plate = vec3(0.08, 0.09, 0.12);
+  if (abs(p.x) < 21.0 && abs(p.y) < 11.0) base = mix(base, plate, 0.92);
+  int nd = lvl >= 100 ? 3 : (lvl >= 10 ? 2 : 1);
+  float totalW = 13.0 * float(nd) - 1.0;
+  vec2 lp = p - vec2(-totalW * 0.5, -9.0);
+  if (lp.x >= 0.0 && lp.y >= 0.0 && lp.x < totalW && lp.y < 18.0) {
+    int slot = int(floor(lp.x / 13.0));
+    float lx = lp.x - float(slot) * 13.0;
+    if (lx < 12.0) {
+      int dgt = nd == 3 ? (slot == 0 ? lvl / 100 : (slot == 1 ? (lvl / 10) % 10 : lvl % 10))
+              : (nd == 2 ? (slot == 0 ? lvl / 10 : lvl % 10) : lvl);
+      vec4 dg = mask(uDigits, vec2((float(dgt % 5) * 12.0 + lx) / 64.0, (float(dgt / 5) * 32.0 + lp.y) / 64.0));
+      base = mix(base, mix(plate, READOUT_PURPLE, dg.r), dg.a);
+    }
+  }
+  return base;
+}
 void main() {
   gUVdx = dFdx(vUV); gUVdy = dFdy(vUV);
   gRot = vRot & 3;
@@ -235,14 +272,25 @@ void main() {
     if (a < 0.5) discard;
     a = 1.0;
     emissive = (vVal & 127) > 0 ? 0.55 : 0.0;
+    if (uWireU8 != 0) {  // 8-bit Trace (stage 7): the readout shows the TRUE 0..255 level; the baked tint is nudged toward the 256 ramp
+      int lvl = wireLevel8(), brow = uWirePal[vMode - MODE_WIRE0];
+      if (lvl > 0) {
+        const vec3 lw = vec3(0.299, 0.587, 0.114);
+        float lr = dot(wireRamp256(brow, lvl), lw) / max(dot(texelFetch(uPal, ivec2(vVal & 127, brow), 0).rgb, lw), 1e-3);
+        base = clamp(base * clamp(lr, 0.85, 1.18), 0.0, 1.0);
+      }
+      if (uDigits > 0) base = wireReadout3(base, rotUV(uvW, (4 - gRot) & 3), lvl);
+    }
   } else if (vMode == MODE_WIRE0 || vMode == MODE_WIRE1) {                       // wire
-    int ch = vMode - MODE_WIRE0, s = clamp(vVal, 0, 64);
-    float fs = float(s);
+    int ch = vMode - MODE_WIRE0, s = clamp(vVal & 127, 0, 64);
+    int lvl8 = uWireU8 != 0 ? wireLevel8() : s;  // 8-bit Trace (stage 7): the exact level; off = the shade, as before
+    float fs = uWireU8 != 0 ? float(lvl8) * (64.0 / 255.0) : float(s);  // ring segments follow the true level
     float lum = max(t.r, max(t.g, t.b));
     // 2026-10-24 (JD): Trace reads as its colour at every strength - unpowered = a dark version of
     // the channel hue (ramp[1] x 0.45, was the ramp's neutral grey), 64 = full; the tint reaches
     // mid-grey texels too (was lum >= 0.45 only). Mirrored in software_renderer.cpp traceTint.
     vec3 ramp = s == 0 ? texelFetch(uPal, ivec2(1, uWirePal[ch]), 0).rgb * 0.45 : texelFetch(uPal, ivec2(s, uWirePal[ch]), 0).rgb;
+    if (uWireU8 != 0 && s > 0) ramp = wireRamp256(uWirePal[ch], lvl8);  // 256 shades blended from the 65 entries
     vec3 col = mix(t.rgb, clamp(ramp * (lum / 0.85), 0.0, 1.0), smoothstep(0.20, 0.60, lum));
     col = mix(col, CORE[ch], 0.9 * smoothstep(0.90, 0.99, lum) * smoothstep(40.0, 64.0, fs));
     vec4 m = mask(uRing[ch], rotUV(uvW, (4 - gRot) & 3));   // ring mask uses the unrotated tile UV
@@ -266,7 +314,8 @@ void main() {
     }
     // DEBUG overlay (F3 only): the 0-64 number from the debug digit tile (5 x 2 glyphs of 12 x 18
     // at x = 12 col, y = 32 row, in 64ths), centred on the node with the halo.
-    if (uDebug != 0 && uDigits > 0) {
+    if (uWireU8 != 0 && uDigits > 0) base = wireReadout3(base, tuv, lvl8);  // 8-bit Trace: always-on true 0..255 readout (replaces the F3 0..64 number)
+    else if (uDebug != 0 && uDigits > 0) {
       vec2 p = (tuv - 0.5) * 64.0;
       int tens = s / 10, ones = s - tens * 10;
       bool two = s >= 10;

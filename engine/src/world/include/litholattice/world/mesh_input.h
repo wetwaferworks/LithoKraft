@@ -42,6 +42,11 @@ struct MeshInput {
   // 2026-10-25 (JD, Posts): text of this sub-chunk's own cells (SubChunk::index -> text), copied
   // at snapshot time like the palette. Empty for almost every sub-chunk.
   std::vector<std::pair<uint16_t, std::string>> text;
+  // 8-bit Trace (stage 7): the exact plane byte per padded cell, so the wire mesher can carry the full 0..255 level.
+  // EMPTY unless some cell in the 3x3x3 apron has a non-zero plane byte (always empty with LK_SIGNAL_U8 off), so the
+  // flag-off MeshInput costs 24 bytes (an empty vector), not another 5.8 KB.
+  std::vector<uint8_t> sig;
+  uint8_t sigAt(int padIndex) const { return sig.empty() ? uint8_t(0) : sig[size_t(padIndex)]; }
   // Render pipeline M5: when set, id/st/mat/matPalette/text are NOT filled yet; the mesh
   // worker fills them from the pinned CoW column snapshots (gatherPinned) and clears this.
   std::shared_ptr<const MeshPin> pin;

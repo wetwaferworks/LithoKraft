@@ -192,7 +192,7 @@ class cVulkanRenderer final : public IRenderer {
     u.pipMask = b.pipMask;
     u.cellMask = b.cellMask;
     for (size_t c = 0; c < 2; ++c) u.stripDot[c].value = b.stripDot[c];
-    u.digits = b.debugDigits;
+    u.digits = b.debugDigits; u.wireU8 = b.wireU8;
     for (size_t k = 0; k < 4; ++k) u.leafGlow[k].value = b.leafGlow[k];  // 2026-10-16 crystal twinkle
     for (size_t k = 0; k < 32; ++k) u.tintMask[k].value = b.tintMask[k];  // 2026-10-16 kShadeTraceTint
     for (size_t k = 0; k < std::size(u.fxMap); ++k) u.fxMap[k] = m.fxMap(uint32_t(k));  // JD Vulkan push

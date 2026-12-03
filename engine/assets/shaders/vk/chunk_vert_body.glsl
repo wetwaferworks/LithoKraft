@@ -106,7 +106,7 @@ void main() {
   vAO = float((aInfo.z >> 3u) & 3u) / 3.0;
   vRot = int((aInfo.z >> 5u) & 3u) | (int(aInfo.z & 7u) << 2);  // 0.0.1.52 [A52-1] (Proposed by Argon (Archie), Chief Optimization Officer and Chief Optimization Operand, the Bitmaster and the Bitmasker; Built by Cortana): face index in bits 2..4 (LUT normal mapping)
   vUV = vec2(aInfo.xy) / 16.0;
-  vLayer = int(aInfo.w | (aLayerHi << 8u)); vVal = int(aShade.x); vMode = int(aShade.y & 63u);
+  vLayer = int(aInfo.w | (aLayerHi << 8u)); vVal = int(aShade.x) | (int((aShade.y >> 6u) & 3u) << 8); vMode = int(aShade.y & 63u);  // 8-bit Trace wires (stage 7): mode bits 6..7 -> vVal bits 8..9 (0 for everything else)
   bool revealHide = false;
   if (uRevealHdr.y > 0.5) {  // P7: hide until the column's spawn time, then rise into place
     ivec2 col = ivec2(floor((uOffset.xz + vec2(8.0)) / 16.0)) - uRevealOrg.xy;

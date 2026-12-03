@@ -15,6 +15,7 @@ void snapshotForMeshingInto(const ChunkMap& w, const cBlockReg& reg, int cx, int
     for (size_t i = 0; i < col->materialPalette.size() && i < 256; ++i)  // path can resolve
       in->matPalette[i] = col->materialPalette[i];  // material bytes without the live map
   }
+  in->sig.clear();  // 8-bit Trace (stage 7): the plane bytes are re-filled below (recycled buffers)
   in->text.clear();  // Posts (2026-10-25): this sub-chunk's cell text rides the snapshot too
   if (const ChunkColumn* col = w.column(cx, cz))
     for (const auto& [k, t] : col->cellText) {
@@ -58,6 +59,10 @@ void snapshotForMeshingInto(const ChunkMap& w, const cBlockReg& reg, int cx, int
               }
               in->id[i] = b;
               in->st[i] = s ? s->shownState(size_t(si)) : 0;  // 8-bit Trace: plane levels as palette shades
+              if (s && !s->signal.empty() && s->signal[size_t(si)]) {  // stage 7: the exact byte for wires
+                if (in->sig.empty()) in->sig.assign(size_t(kMeshPadVolume), uint8_t(0));
+                in->sig[size_t(i)] = s->signal[size_t(si)];
+              }
               in->mat[i] = s ? s->materialFlat(si) : 0;
             }
       }

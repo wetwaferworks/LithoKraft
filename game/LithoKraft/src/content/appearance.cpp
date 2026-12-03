@@ -18,6 +18,7 @@
 #include "lithokraft/content/post.h"  // 2026-10-25 Posts
 #include "lithokraft/content/repeator.h"  // Cortana 2026-10-15 2215 [GAME]
 #include "lithokraft/content/trace_conn.h"  // 2026-11-01 PlayL: Trace connection states
+#include "lithokraft/content/signal_range.h"  // 8-bit Trace (LK_SIGNAL_U8): wire carrier + shader switch
 #include <utility>
 #include "litholattice/procgen/ramp_shape.h"  // Cortana 2026-10-16: Aluminum Ramp
 
@@ -1074,7 +1075,16 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
   // draws CloudAtlas's baked tow_<stem>_sNN layer (ring + 0-64 number, flat in the texture, no lift)
   // and flags it with value bit 128 (strength = value & 127). Missing bake or LL_TRACE_BAKED=0: old look.
   static const bool kBaked = [] { const char* e = std::getenv("LL_TRACE_BAKED"); return !(e && e[0] == '0'); }();
-  const int sv = std::clamp(int(stValue(cell.state)), 0, 64);
+  // 8-bit Trace (LK_SIGNAL_U8, stage 7, JD 2026-12-02): `sv` stays the 0..64 shade that picks the baked layer and fills the
+  // value byte (low bits + bit 7 baked flag, exactly as today); the exact plane byte supplies it from signalWireShade and
+  // its two low bits ride along as FaceLook::fine (vertex mode bits 6..7). Flag off: the state's own bits, unchanged.
+  int sv = std::clamp(int(stValue(cell.state)), 0, 64);
+  int wireFine = 0;
+  if constexpr (kSignalU8) {
+    const int lvl = cell.signalLevel();
+    sv = litholattice::signalWireShade(lvl);
+    wireFine = litholattice::signalWireFine(lvl);
+  }
   const FaceMaterial* baked = nullptr;
   if (kBaked) {
     const char* sfx = piece == WirePiece::Straight ? "" : piece == WirePiece::Corner ? "_corner" : piece == WirePiece::Cross ? "_cross"
@@ -1084,7 +1094,7 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
     baked = cell.materials.named(nm);
   }
   const FaceMaterial& wm = baked ? *baked : cell.materials.wirePiece(cell.id, piece);
-  const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(baked ? (sv | 128) : stValue(cell.state))};
+  const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(baked ? (sv | 128) : (kSignalU8 ? sv : int(stValue(cell.state)))), uint8_t(wireFine)};
   if (hanging) out.face(cell, 3, clo, chi, wm, fl, (4 - rot) & 3);
   else out.face(cell, 2, lo, hi, wm, fl, rot);
   // 2026-10-24 CloudAtlas connector arms (placeholder, visual only): at each real component port
@@ -1107,6 +1117,7 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
 }
 
 void cLithoKraftAppearance::bindMaterials(const BlockDef& def, const BlockModel& model, MaterialBindings& b) const {
+  b.wireU8 = kSignalU8 ? 1 : 0;  // 8-bit Trace (stage 7): the wire shaders decode the exact level (256 shades + 3-digit readout)
   const int paletteRow = model.palette.valid() ? int(model.palette.value) : 0;
   switch (roleOf(def)) {
     case SimRole::Wire:

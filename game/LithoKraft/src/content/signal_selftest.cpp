@@ -24,6 +24,7 @@
 #include "signal_plane_selftest.h"  // 2026-12-02: uint8 signal plane, x4 conversion, role migration, Pulsor relay flag
 #include "memor_plane_selftest.h"  // 2026-12-02: Memor memory copy vs plane copy
 #include "trace_ramp_selftest.h"  // 2026-12-02 (stage 6): 256-shade wire ramp maths
+#include "wire_level_selftest.h"  // 2026-12-02 (stage 7): wire level carrier (shade + 2 fine bits in the mode byte)
 #include "litho_parity_selftest.h"  // 2026-12-02: compiled (LithoIR) path vs interpreter, same world
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
@@ -4764,6 +4765,7 @@ int runSignalSelfTest() {
   fails += runMemorPlaneSelfTest();  // 2026-12-02: Memor copies agree after a settle and an import (memor_plane_selftest.h)
   fails += runLithoParitySelfTest();  // 2026-12-02: LithoIR vs interpreter parity (skips while the flag-on chip path is off)
   fails += runTraceRampSelfTest();  // 2026-12-02 (stage 6): 256-shade wire ramp (trace_ramp.h), written, not yet run
+  fails += runWireLevelSelfTest();  // 2026-12-02 (stage 7): wire level carrier (wire_level_selftest.h), written, not yet run
   return fails;
 }
 
