@@ -178,7 +178,10 @@ struct PackedMaterials {
 /// 8-bit Trace display mapping, the one place to swap for a 256-entry ramp later: a plane level 0..255
 /// -> the 65-entry Trace palette index 0..64. 0 stays unpowered (index 0), every level >= 1 is lit
 /// (index >= 1) and 254..255 reach index 64 (max). A bare level >> 2 would draw levels 1..3 unpowered
-/// and never reach 64, so this rounds and keeps the two ends.
+/// and never reach 64, so this rounds and keeps the two ends. Stage 6 (JD 2026-12-02): WIRE shading becomes 256 shades (helper only so far; the shader/vertex carrier is not wired yet)
+/// blended from the 65 entries (litholattice/render/trace_ramp.h, traceRampBlend); this 0..64 index stays for the
+/// consumers that are 65-step by nature: colour-lamp tiers (wrap inside 16/32/64), the Tone block's 64 semitone
+/// steps, Memor cell masks and the component shades.
 constexpr int signalPaletteIndex(int level) {
   return level <= 0 ? 0 : level >= 255 ? 64 : ((level + 2) >> 2) < 1 ? 1 : ((level + 2) >> 2);
 }
