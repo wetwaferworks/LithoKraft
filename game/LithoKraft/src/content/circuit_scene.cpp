@@ -295,7 +295,8 @@ FramebufferLayout buildWallPixelScene(ChunkMap& w, int x0, int yf, int zw, int w
   rows = std::clamp(rows, 1, 16);
   const int B = zw + 4, Rn = zw, Rs = zw + 8;              // driver rows (underground, under the wall)
   const int X = x0 + n - 15;                               // first driver tap: drivers centred under the screen
-  const int lineA = X + 1, lineB = std::max(x0 + Wd, X + 4 * (std::min(rows, 8) - 1) + 1);
+  constexpr int P = kCatchorPixelPitch;  // 2026-12-03 (fix batch): pixel pitch (2 flag on: empty Catchor data face)
+  const int lineA = X + 1, lineB = std::max(x0 + P * (Wd - 1) + 1, X + 4 * (std::min(rows, 8) - 1) + 1);
   const int yTop = yf + 1 + 2 * (rows - 1), yLow = yf - 3 - 2 * (rows - 1) - 2;
   int placed = 0;
   auto put = [&](int x, int yy, int z, BlockId b, int facing = 0, int value = 0, int aux = 0) {
@@ -312,7 +313,7 @@ FramebufferLayout buildWallPixelScene(ChunkMap& w, int x0, int yf, int zw, int w
     // Row r: lamp | Catchor (match i+1) | shared red line, on glass; glass separates the rows.
     for (int x = lineA; x <= lineB; ++x)
       for (int z = zw; z <= zw + 2; ++z) { put(x, Y - 1, z, kGlass); put(x, Y + 1, z, kGlass); }
-    for (int i = 0; i < Wd; ++i) { put(x0 + i, Y, zw, kColorLamp64); put(x0 + i, Y, zw + 1, kCatchor, N, i + 1); }
+    for (int i = 0; i < Wd; ++i) { put(x0 + P * i, Y, zw, kColorLamp64); put(x0 + P * i, Y, zw + 1, kCatchor, N, i + 1); }
     for (int x = lineA; x <= lineB; ++x) put(x, Y, zw + 2, kRedTrace);
     // Driver r: its own shelf, bus, clock ring, Pulsors and Memor addresses (as one row).
     for (int z = Rn; z <= Rs; ++z) for (int x = X - 6; x <= X + 4 * n + 1; ++x) put(x, H - 1, z, kGlass);
@@ -367,7 +368,8 @@ FramebufferLayout buildPatternWall(ChunkMap& w, int x0, int yf, int zw, int size
   size = std::clamp(size & ~1, 16, 64);
   const int rows = size;
   const int B = zw + 4, Rn = zw, Rs = zw + 8, zs = zw + 3;
-  const int X = x0 + size / 2 - 16;                 // driver centred: bus <= 15 from the spines
+  constexpr int P = kCatchorPixelPitch;             // 2026-12-03 (fix batch): pixel pitch (2 flag on: empty Catchor data face)
+  const int X = x0 + size * P / 2 - 16;             // driver centred: bus <= 15 from the spines
   const int xr = X + 13, xbl = X + 14;              // Red / Blue Via spines (clear of the Pulsor legs)
   const int Hr = yf - 3, Hb = yf - 5;               // red driver, blue driver below it
   const int yTop = yf + 1 + 2 * (rows - 1);
@@ -382,7 +384,7 @@ FramebufferLayout buildPatternWall(ChunkMap& w, int x0, int yf, int zw, int size
     if (std::find(cols.begin(), cols.end(), c) == cols.end()) cols.push_back(c);
   }
   std::sort(cols.begin(), cols.end());
-  const int xa = std::min(X - 7, x0 - 2), xb = std::max(X + 4 * n + 2, x0 + size + 1);
+  const int xa = std::min(X - 7, x0 - 2), xb = std::max(X + 4 * n + 2, x0 + P * size + 1);
   for (int z = zw - 40; z <= Rs + 2; ++z)
     for (int x = xa; x <= xb; ++x) {
       for (int yy = (z < zw ? yf : Hb - 1); yy <= yTop + 4; ++yy) w.set(x, yy, z, kAir);
@@ -414,15 +416,16 @@ FramebufferLayout buildPatternWall(ChunkMap& w, int x0, int yf, int zw, int size
   for (int r = 0; r < rows; ++r) {
     const int Y = yf + 1 + 2 * r;
     const bool blue = r & 1;
-    for (int x = x0; x < x0 + size; ++x)
+    for (int x = x0; x < x0 + P * size; ++x) {
       for (int z = zw - 1; z <= zw + 2; ++z) { put(x, Y - 1, z, kGlass); put(x, Y + 1, z, kGlass); }
+      put(x, Y, zw + 2, blue ? kBlueTrace : kRedTrace);  // the row's line runs on through the gaps (pitch 2)
+    }
     for (int i = 0; i < size; ++i) {
       // 2026-10-24 7:00 PM (JD): latch each pixel through a Memor (SAWTOOTH pattern) so the image
       // holds steady instead of a one-tick flash per sweep: Catchor -> Memor (back write) -> lamp.
-      put(x0 + i, Y, zw - 1, kColorLamp64);
-      put(x0 + i, Y, zw, kMemor, N);
-      put(x0 + i, Y, zw + 1, kCatchor, N, patternColor(pattern, size, i, r), blue ? 4 : 0);
-      put(x0 + i, Y, zw + 2, blue ? kBlueTrace : kRedTrace);
+      put(x0 + P * i, Y, zw - 1, kColorLamp64);
+      put(x0 + P * i, Y, zw, kMemor, N);
+      put(x0 + P * i, Y, zw + 1, kCatchor, N, patternColor(pattern, size, i, r), blue ? 4 : 0);
     }
   }
   // Spines: a stub off each bus, then via straight up with a wire tap at each of its rows.
@@ -547,10 +550,13 @@ FramebufferLayout buildWireTorture(ChunkMap& w, int X, int Y, int Z) {
   // rising edge into Redirectors (output south) and lamps.
   osc(X, Y, Z + 23);
   for (int x = X + 2; x <= X + 10; ++x) { put(x, Y, Z + 23, kWaferSilicon); put(x, Y + 1, Z + 23, kRedTrace); }
-  for (int i = 4; i <= 8; i += 2) {
+  // 2026-12-03 (fix batch): flag on, the line level at X + i is kMaxSignal - (i - 1) (255, 254, ...) and a Catchor's
+  // channel is its setting x4, so only every 4th block of the line can be matched: Catchors at i = 4, 8 (channels 252,
+  // 248). Flag off: i = 4, 6, 8 with the setting = the level, as before.
+  for (int i = 4; i <= 8; i += (kSignalU8 ? 4 : 2)) {
     const int x = X + i;
     for (int z = Z + 24; z <= Z + 26; ++z) put(x, Y, z, kWaferSilicon);
-    put(x, Y + 1, Z + 24, kCatchor, makeState(kSetPointMax - (i - 1), S, 0));
+    put(x, Y + 1, Z + 24, kCatchor, makeState(kSignalU8 ? (kMaxSignal - (i - 1)) / 4 : kSetPointMax - (i - 1), S, 0));
     put(x, Y + 1, Z + 25, kRedirector, makeState(0, S));  // fed by the Catchor (colourless): unsplit
     put(x, Y + 1, Z + 26, kColorLamp64);
   }

@@ -5,6 +5,7 @@
 #include <string_view>
 #include "lithokraft/engine.h"
 #include "litholattice/world/chunk_map.h"
+#include "lithokraft/content/signal_range.h"  // kSignalU8 (Catchor pixel pitch)
 
 namespace lithokraft {
 int buildCircuitScene(ChunkMap& world, int x0, int y, int z0, int size);
@@ -58,6 +59,11 @@ int buildFacingsScene(ChunkMap& world, int x0, int y, int z0);
 /// own driver shelf underground (lapping clock pulse on a blue repeator ring firing one Pulsor per
 /// pixel with that pixel's Memor address); a Red Via carries the feed straight up to the row.
 FramebufferLayout buildWallPixelScene(ChunkMap& world, int x0, int y, int zw, int width, int rows);
+/// 2026-12-03 (fix batch): x step between neighbouring Catchor pixels in the wall-pixel and pattern-wall screens.
+/// Flag on, the Catchor v2 data line is its LEFT face and any component there counts as a wired (silent -> writes 0)
+/// data line, so packed Catchors (pitch 1) blank every pixel but the first of a row. Pitch 2 leaves the left face
+/// empty (unwired: the Catchor writes its matched channel, the caught value). Flag off: 1, the scenes as before.
+inline constexpr int kCatchorPixelPitch = kSignalU8 ? 2 : 1;
 
 /// Static pattern colour (palette index 1-64) of screen pixel (i, r), r = 0 the bottom row.
 /// "checkers" (8 x 8 squares, 2 colours) or "circles" (concentric rings, <= 16 colours).
