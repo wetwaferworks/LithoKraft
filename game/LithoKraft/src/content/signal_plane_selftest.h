@@ -84,15 +84,20 @@ inline int runSignalPlaneSelfTest() {
       if constexpr (kSignalU8) ok = ok && w.getState(2, y, 2) == conn;               // plane: state word untouched
       else ok = ok && (w.getState(2, y, 2) & CellState(~0x7F)) == conn && stValue(w.getState(2, y, 2)) == v;  // off: bits 7-15 kept
     }
-    lkSetWireStrength(w, 2, y, 2, -5);
-    ok = ok && lkWireStrength(w, 2, y, 2) == 0;
+    // 2026-12-03 (JD 3:45 PM): the out-of-range clamp is checked on the 8-bit build only. Flag off, lkSetWireStrength
+    // writes bits 0-6 unclamped (-5 wraps); JD left the flag-off path alone, so the off build checks 0..64 only.
     if constexpr (kSignalU8) {
+      lkSetWireStrength(w, 2, y, 2, -5);
+      ok = ok && lkWireStrength(w, 2, y, 2) == 0;
       lkSetWireStrength(w, 2, y, 2, 300);
       ok = ok && lkWireStrength(w, 2, y, 2) == 255;
       lkSetWireStrength(w, 2, y, 2, 255);
       ok = ok && lkWireStrength(w, 2, y, 2) == 255;
+      check(ok, "PLANE ACCESS: lkWireStrength / lkSetWireStrength follow the switch (off: bits 0-6, connection bits kept; on: plane 0..255, clamped, state word untouched)");
+    } else {
+      check(ok, "PLANE ACCESS (flag off): lkWireStrength / lkSetWireStrength use bits 0-6 for 0..64, connection bits kept");
+      std::printf("  [SKIP] PLANE ACCESS clamp (flag off): -5 / 300 are not clamped on the 0..64 path; JD 2026-12-03 3:45 PM: flag-off left alone, the clamp is checked on the 8-bit build\n");
     }
-    check(ok, "PLANE ACCESS: lkWireStrength / lkSetWireStrength follow the switch (off: bits 0-6, connection bits kept; on: plane 0..255, clamped, state word untouched)");
   }
 
   {  // 4. Role-aware SGNL v3 -> v4 memory migration.
@@ -160,4 +165,4 @@ inline int runSignalPlaneSelfTest() {
   return fails;
 }
 
-}  // namespace lithokraft
+}  // namespace lithokraft

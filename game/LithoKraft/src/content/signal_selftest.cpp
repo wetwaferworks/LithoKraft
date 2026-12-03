@@ -109,6 +109,11 @@ int runSignalSelfTest() {
   auto putF = [&](int x, int yy, int z, BlockId b, int f) { w.set(x, yy, z, b); w.setState(x, yy, z, makeState(0, f)); sim.onBlockChanged(x, yy, z, b); };
   auto setW = [&](int x, int yy, int z, int s) { driveWire(w, x, yy, z, s); sim.invalidateNetwork(); };  // drive a wire for one tick
   auto val = [&](int x, int yy, int z) { return stValue(viewState(w, x, yy, z)); };
+  // 2026-12-03 (fix batch): JD's PlayB 1-tick lamp delay (t4339u, LL_LAMP_DELAY, default on): every lamp shows the
+  // state computed the tick before, on and off. Checks on a lamp's timing add this many ticks.
+  static const int kLampLag = [] { const char* e = std::getenv("LL_LAMP_DELAY"); return (e && e[0] == '0') ? 0 : 1; }();
+  // Scenes-only diagnostic pass (LL_SELFTEST_SCENES_ONLY=1): returns after the Catchor wiring block (see there).
+  static const bool kScenesOnly = [] { const char* e = std::getenv("LL_SELFTEST_SCENES_ONLY"); return e && e[0] == '1'; }();
 
   std::printf("LithoLattice sim self-test\n");
   // N5: JD's 64-out/Pulsor-into-solid/64-back/Memor/two-lamp repro.
@@ -185,8 +190,13 @@ int runSignalSelfTest() {
     auto output=[&](int x,int z){const auto text=sim.inspect(q,x,Y,z);const auto pos=text.find(" | out ");int out=-1;
       if(pos!=std::string::npos)std::sscanf(text.c_str()+pos," | out %d",&out);return out;};
     auto rendered=[&](int x,int yy,int z){auto in=std::make_unique<MeshInput>();pinForMeshingInto(q,blockRegistry(),x>>4,yy>>4,z>>4,1,1,kAir,*in,MeshEdge::Air,0);gatherPinned(*in);return in->st[meshPadIndex((x&15)+1,(yy&15)+1,(z&15)+1)];};
+    // 2026-12-03 (fix batch, N8 8-bit): a wire's rendered LEVEL. Flag on the wire's strength lives in the plane byte the
+    // mesh input carries (MeshInput::sig, stage 7) and its state value bits are 0, so the old stValue(st) read was 0 on
+    // every pulse tick (render 2048 = 2 x 1024 pulses). Flag off: the state value, as before.
+    auto renderedLevel=[&](int x,int yy,int z){auto in=std::make_unique<MeshInput>();pinForMeshingInto(q,blockRegistry(),x>>4,yy>>4,z>>4,1,1,kAir,*in,MeshEdge::Air,0);gatherPinned(*in);
+      const int i=meshPadIndex((x&15)+1,(yy&15)+1,(z&15)+1);return kSignalU8?int(in->sigAt(i)):int(stValue(in->st[i]));};
     constexpr int cycles=1024,period=8,total=cycles*period+8;
-    int pulses=0,wide=0,sourceMismatch=0,hardMismatch=0,nearMismatch=0,farMismatch=0,lampMismatch=0,stale=0,prev=0;
+    int pulses=0,wide=0,sourceMismatch=0,hardMismatch=0,nearMismatch=0,farMismatch=0,lampMismatch=0,stale=0,prev=0,staleLampN=0,staleWireN=0;
     for(int t=0;t<total;++t){
       if(t<cycles*period&&(t%period==0||t%period==4))sim.use(q,16,Y,Z,none);
       if(path==2)sim.invalidateNetwork(); // full flood control, not a production change
@@ -198,8 +208,11 @@ int runSignalSelfTest() {
       farMismatch+=(lkWireStrength(q, ax,Y,Z)!=a)+(lkWireStrength(q, bx,Y,Z+2)!=b);
       const auto la=viewState(q, ax,Y+1,Z),lb=viewState(q, bx,Y+1,Z+2);
       lampMismatch+=(la!=lb)+(stValue(la)!=shadeOf(prev))+(stValue(lb)!=shadeOf(prev));
-      stale+=(rendered(ax,Y+1,Z)!=la)+(rendered(bx,Y+1,Z+2)!=lb);
-      stale+=(stValue(rendered(ax,Y,Z))!=shadeOf(a))+(stValue(rendered(bx,Y,Z+2))!=shadeOf(b));
+      const int sl=(rendered(ax,Y+1,Z)!=la)+(rendered(bx,Y+1,Z+2)!=lb);
+      const int sw=(renderedLevel(ax,Y,Z)!=a)+(renderedLevel(bx,Y,Z+2)!=b);
+      if((sl||sw)&&staleLampN+staleWireN==0)  // 2026-12-03 (fix batch): first mismatch, for the diagnosis
+        std::printf("  [info] N8 first stale render: tick %d lamp-terms %d wire-terms %d | level a %d/%d rendered %d/%d plane %d/%d | lamp live %u/%u rendered %u/%u\n",t,sl,sw,a,b,renderedLevel(ax,Y,Z),renderedLevel(bx,Y,Z+2),int(q.getSignal(ax,Y,Z)),int(q.getSignal(bx,Y,Z+2)),unsigned(la),unsigned(lb),unsigned(rendered(ax,Y+1,Z)),unsigned(rendered(bx,Y+1,Z+2)));
+      staleLampN+=sl;staleWireN+=sw;stale+=sl+sw;
       if(t<20&&length==64&&path==0&&tps==20)
         std::printf("  N8 tick %d out %d/%d hard %d near %d/%d far %d/%d lamps %d/%d\n",t,a,b,sim.hardPower(q,80,Y,Z+2),stValue(viewState(q, 82,Y,Z)),stValue(viewState(q, 81,Y,Z+2)),stValue(viewState(q, ax,Y,Z)),stValue(viewState(q, bx,Y,Z+2)),stValue(la),stValue(lb));
       prev=b;
@@ -295,6 +308,15 @@ int runSignalSelfTest() {
       auto rendered=[&](int x,int yy,int z){auto in=std::make_unique<MeshInput>();
         pinForMeshingInto(q,blockRegistry(),(X+x)>>4,yy>>4,(Z+z)>>4,1,1,kAir,*in,MeshEdge::Air,0);gatherPinned(*in);
         return in->st[meshPadIndex(((X+x)&15)+1,(yy&15)+1,((Z+z)&15)+1)];};
+      // 2026-12-03 (fix batch, N7 8-bit): the wire check compares the rendered cell with the LIVE cell (state word and,
+      // flag on, the plane byte the mesh input carries). viewState() folds the plane level into the value bits for the
+      // 0..64 checks, so comparing it with the raw rendered state counted every lit tick as stale.
+      auto wireRenderedOk=[&](int x,int yy,int z){auto in=std::make_unique<MeshInput>();
+        pinForMeshingInto(q,blockRegistry(),(X+x)>>4,yy>>4,(Z+z)>>4,1,1,kAir,*in,MeshEdge::Air,0);gatherPinned(*in);
+        const int i=meshPadIndex(((X+x)&15)+1,(yy&15)+1,((Z+z)&15)+1);
+        // viewState = the engine's shownState (plane level folded into the value bits as its palette shade); the raw
+        // getState has value bits 0 on a lit wire with the flag on, so comparing with it counted every lit tick as stale.
+        return in->st[i]==viewState(q,X+x,yy,Z+z)&&(!kSignalU8||int(in->sigAt(i))==int(q.getSignal(X+x,yy,Z+z)));};
       for(int t=0;t<1024;++t){
         std::fill(std::begin(dirtyFar),std::end(dirtyFar),false);
         if(t==nextToggle){sim.use(q,X-1,Y,Z,dirty);++toggles;nextToggle+=17+int(random()%61);}
@@ -303,7 +325,7 @@ int runSignalSelfTest() {
         if(hs)ws.tick(q,TickArea{2,1,8},dirty);else sim.tick(q,2,1,8,dirty);
         const auto a=viewState(q, X+out,Y-1,Z+1),b=viewState(q, X+out,Y+1,Z+1);
         desync+=a!=b;staleLamp+=(rendered(out,Y-1,1)!=a)+(rendered(out,Y+1,1)!=b);
-        staleWire+=rendered(3,Y,1)!=viewState(q, X+3,Y,Z+1);stale=staleLamp+staleWire;
+        staleWire+=!wireRenderedOk(3,Y,1);stale=staleLamp+staleWire;
         const int value=stValue(a);lit+=value>0;transitions+=value!=previousLamp;previousLamp=value;
         flicker+=value!=previousWant;
         previousWant=mode==1?shadeOf(sim.hardPower(q,X+out,Y,Z+1)):stValue(viewState(q, X+1,Y,Z+1));
@@ -458,15 +480,26 @@ int runSignalSelfTest() {
   run(1);
   check(viewState(w, 4, y + 1, 8) == 1 && viewState(w, 3, y, 8) > 0, "tick 1 after closing gap: wire powers block, torch still lit (1-tick inverter delay)");
   run(1);
-  check(viewState(w, 4, y + 1, 8) == 0 && viewState(w, 9, y + 1, 8) == 0, "tick 2: torch off, downstream lamp off");
+  {  // 2026-12-03 (fix batch, R1): the torch is off on tick 2 (1-tick inverter); the lamp then follows within its PlayB
+     // 1-tick lamp delay (the wire may take its own tick). The tick counts are printed.
+    const bool torchOff = viewState(w, 4, y + 1, 8) == 0;
+    int lampOffAfter = viewState(w, 9, y + 1, 8) == 0 ? 0 : -1;
+    for (int t = 1; t <= 3 && lampOffAfter < 0; ++t) { run(1); if (viewState(w, 9, y + 1, 8) == 0) lampOffAfter = t; }
+    std::printf("  [info] inverter: torch off on tick 2 %d, downstream lamp off %d tick(s) later\n", int(torchOff), lampOffAfter);
+    check(torchOff && lampOffAfter >= kLampLag && lampOffAfter <= kLampLag + 1, "tick 2: torch off, downstream lamp off (after its 1-tick lamp delay)");
+  }
   put(2, y, 8, kAir);  // open again
-  run(2);
-  check(viewState(w, 9, y + 1, 8) == 1, "after re-opening gap: lamp back on");
+  {
+    int lampOnAfter = -1;
+    for (int t = 1; t <= 8 && lampOnAfter < 0; ++t) { run(1); if (viewState(w, 9, y + 1, 8) == 1) lampOnAfter = t; }
+    std::printf("  [info] inverter: gap re-opened, lamp back on after %d tick(s)\n", lampOnAfter);
+    check(lampOnAfter > 0, "after re-opening gap: lamp back on");
+  }
   check(dview(w, 2, y + 1, 12) == 63, "wire climbs a staircase (63 one block up)");
   check(viewState(w, 2, y + 1, 14) == 0, "staircase cut by a block above the lower wire");
   check(dview(w, 2, y + 1, 16) == 63, "staircase through glass: glass above the lower wire does not cut the climb (63 one block up)");
   put(10, y, 0, kAir);
-  run(1);
+  run(1 + kLampLag);  // 2026-12-03 (fix batch, R1): + the 1-tick lamp delay
   check(viewState(w, 11, y, 0) == 0, "breaking the last wire turns the lamp off");
   // E) torch colours: each torch feeds only its own wire colour; any colour powers lamps/blocks.
   put(0, y, 18, kRedTorch); put(1, y, 18, kBlueTrace);
@@ -506,8 +539,10 @@ int runSignalSelfTest() {
   putF(4, y, 34, kRepeator, E); for (int x = 5; x <= 8; ++x) put(x, y, 34, kBlueTrace);
   put(0, y, 36, kSwitch); put(1, y, 36, kRedTrace); putF(2, y, 36, kRepeator, W); put(3, y, 36, kRedTrace);
   sim.use(w, 0, y, 34, none); sim.use(w, 0, y, 36, none);
-  run(6);  // 2026-10-24: fresh delay 4 (was 2)
-  check(val(3, y, 34) == 62 && val(5, y, 34) == 64 && val(8, y, 34) == 61, "repeator re-boosts 62 -> 64 into the other colour");
+  run(16);  // 2026-10-24: fresh delay 4 (was 2). 2026-12-03 (fix batch, R3): 16 = settled (switch 2 ticks, delay 4, output 1 tick later)
+  // 2026-12-03 (fix batch): decay-view numbers (dview: plane level - (kMaxSignal - 64); identical to val() flag off), so the
+  // 62 -> 64 -> 61 steps keep their meaning in the 8-bit build (the shade of 253 is 63, of 252 is 63).
+  check(dview(w, 3, y, 34) == 62 && dview(w, 5, y, 34) == 64 && dview(w, 8, y, 34) == 61, "repeator re-boosts 62 -> 64 into the other colour");
   check(val(1, y, 36) == 64 && val(3, y, 36) == 0, "repeator is one-way (front never feeds back)");
   {  // 2026-10-24 (JD): "LED powers the Repeator" - an LED directly behind a Repeator feeds it 64.
     put(80, y, 60, kRedTorch); putF(81, y, 60, kRepeator, E); put(82, y, 60, kRedTrace);   // behind
@@ -589,41 +624,47 @@ int runSignalSelfTest() {
   }
 
   {  // 2026-11-05 (JD #5): Repeator side lock (powered Repeator facing L/R freezes out+colour).
-    const int vz = 110, N = 0, E = 1;
-    auto clearCell = [&](int x, int zz) { put(x, y, zz, kAir); };
-    for (int x = 0; x <= 4; ++x) { clearCell(x, vz); clearCell(x, vz + 1); clearCell(x, vz + 2); }
-    put(0, y, vz, kSwitch);
-    put(1, y, vz, kRedTrace);
-    putF(2, y, vz, kRepeator, E);
-    put(3, y, vz, kRedTrace);
-    putF(2, y, vz + 1, kRepeator, N);
-    put(2, y, vz + 2, kSwitch);
-    sim.use(w, 0, y, vz, none);
-    run(40);
-    const bool onBefore = val(3, y, vz) > 0;
-    sim.use(w, 2, y, vz + 2, none);
-    run(40);
-    sim.use(w, 0, y, vz, none);
-    run(40);
-    const bool heldOn = val(3, y, vz) > 0;
-    check(onBefore && heldOn, "REPEATOR lock-hold-on: locked ON stays ON after back input drops");
-    sim.use(w, 2, y, vz + 2, none);
-    run(40);
-    check(val(3, y, vz) == 0, "REPEATOR lock-release: after unlock, output follows back (OFF)");
-    for (int x = 0; x <= 4; ++x) { clearCell(x, vz); clearCell(x, vz + 1); clearCell(x, vz + 2); }
-    put(0, y, vz, kSwitch);
-    put(1, y, vz, kRedTrace);
-    putF(2, y, vz, kRepeator, E);
-    put(3, y, vz, kRedTrace);
-    putF(2, y, vz + 1, kRepeator, N);
-    put(2, y, vz + 2, kSwitch);
-    run(10);
-    sim.use(w, 2, y, vz + 2, none);
-    run(40);
-    sim.use(w, 0, y, vz, none);
-    run(40);
-    check(val(3, y, vz) == 0, "REPEATOR lock-hold-off: locked OFF stays OFF after back input rises");
-    for (int x = 0; x <= 4; ++x) { clearCell(x, vz); clearCell(x, vz + 1); clearCell(x, vz + 2); }
+     // 2026-12-03 (fix batch, R10): the rows were at z=110..112, OFF this test map (chunks cz 0..3, z < 64), so nothing
+     // was placed: hold-on failed and release / hold-off passed with nothing there. It runs in its own small world now.
+    ChunkMap lw;
+    lw.setRegistry(&blockRegistry());
+    { auto col = std::make_unique<ChunkColumn>(); col->cx = 0; col->cz = 0; lw.insert(std::move(col)); }
+    for (int z = 0; z < 16; ++z) for (int x = 0; x < 16; ++x) lw.set(x, y - 1, z, kWaferSilicon);
+    cSignalSim ls;
+    const int vz = 4, N = 0, E = 1;
+    auto lput = [&](int x, int zz, BlockId b, int f = -1) { lw.set(x, y, zz, b); if (f >= 0) lw.setState(x, y, zz, makeState(0, f)); ls.onBlockChanged(x, y, zz, b); };
+    auto lrun = [&](int n) { for (int i = 0; i < n; ++i) ls.tick(lw, 0, 0, 100, [](int, int, int) {}); };
+    auto lval = [&](int x, int zz) { return stValue(viewState(lw, x, y, zz)); };
+    auto build = [&] {
+      for (int x = 0; x <= 4; ++x) for (int zz = vz; zz <= vz + 2; ++zz) lput(x, zz, kAir);
+      lput(0, vz, kSwitch); lput(1, vz, kRedTrace); lput(2, vz, kRepeator, E); lput(3, vz, kRedTrace);
+      lput(2, vz + 1, kRepeator, N); lput(2, vz + 2, kSwitch);
+    };
+    ls.scan(lw);
+    build();
+    ls.use(lw, 0, y, vz, none);
+    lrun(40);
+    const bool onBefore = lval(3, vz) > 0;
+    ls.use(lw, 2, y, vz + 2, none);
+    lrun(40);
+    const bool lockedOn = stOn(viewState(lw, 2, y, vz + 1));
+    ls.use(lw, 0, y, vz, none);
+    lrun(40);
+    const ComponentMemory* lm = ls.debugMem(2, y, vz);
+    const bool heldOn = lval(3, vz) > 0;
+    std::printf("  [info] repeator lock-hold-on: out before %d, side repeator on %d, out after back drops %d (m.out %d)\n", int(onBefore), int(lockedOn), lval(3, vz), lm ? int(lm->out) : -1);
+    check(onBefore && lockedOn && heldOn, "REPEATOR lock-hold-on: locked ON stays ON after back input drops");
+    ls.use(lw, 2, y, vz + 2, none);
+    lrun(40);
+    check(lval(3, vz) == 0, "REPEATOR lock-release: after unlock, output follows back (OFF)");
+    build();
+    lrun(10);
+    ls.use(lw, 2, y, vz + 2, none);
+    lrun(40);
+    const bool lockedOff = stOn(viewState(lw, 2, y, vz + 1));
+    ls.use(lw, 0, y, vz, none);
+    lrun(40);
+    check(lockedOff && lval(3, vz) == 0 && lval(1, vz) > 0, "REPEATOR lock-hold-off: locked OFF stays OFF after back input rises");
   }
   // PlayM (2026-11-01): sections H..tone drive wires by injecting raw values (setW, no driver). A same-tick
   // settle re-floods an undriven wire to 0 within the tick, so these component-logic checks run with the
@@ -633,7 +674,10 @@ int runSignalSelfTest() {
   // H) Thresholdor: back = input, left = LOW, right = HIGH; output = input strength.
   putF(10, y, 46, kThresholdor, E); put(9, y, 46, kRedTrace); put(10, y, 45, kRedTrace); put(10, y, 47, kRedTrace);
   put(11, y, 46, kRedTrace);
-  auto thr = [&](int in, int lo, int hi) { setW(9, y, 46, in); setW(10, y, 45, lo); setW(10, y, 47, hi); run(1); return val(11, y, 46); };  // output = front wire (compare-mode state value = back input, readout)
+  // 2026-12-03 (fix batch, R2): a component reads its wires at the start of a tick and its output reaches the front
+  // wire a tick later, while an injected wire floods back to 0 after one tick. The inputs are held for 3 ticks so the
+  // read sees the settled answer for THIS input (one run(1) read the previous call's answer).
+  auto thr = [&](int in, int lo, int hi) { for (int t = 0; t < 3; ++t) { setW(9, y, 46, in); setW(10, y, 45, lo); setW(10, y, 47, hi); run(1); } return val(11, y, 46); };  // output = front wire (compare-mode state value = back input, readout)
   check(thr(30, 0, 0) == 30, "thresholder: no reference -> passes the input");
   check(thr(30, 20, 0) == 30 && thr(10, 20, 0) == 0, "thresholder: LOW ref only = threshold (in >= ref)");
   check(thr(30, 0, 40) == 0 && thr(50, 0, 40) == 50, "thresholder: HIGH ref only = threshold too");
@@ -765,7 +809,7 @@ int runSignalSelfTest() {
   putF(30, y, 46, kMemor, E); put(29, y, 46, kRedTrace); put(30, y, 45, kRedTrace); put(31, y, 46, kBlueTrace);
   setW(29, y, 46, 17); run(1);
   check(val(30, y, 46) == 17, "memory cell stores a pulse of 17");
-  run(3);
+  run(12);  // 2026-12-03 (fix batch, R4): Memor output delay 8 ticks (PlayB t4331u), was run(3)
   check(val(30, y, 46) == 17 && val(31, y, 46) == 17, "memory cell holds 17 and outputs it continuously");
   setW(29, y, 46, 40); run(1);
   check(val(30, y, 46) == 40, "memory cell overwritten by a new value (40)");
@@ -776,7 +820,7 @@ int runSignalSelfTest() {
   putF(2, y, 50, kPulsor, E); put(1, y, 50, kRedTrace); put(2, y, 49, kBlueTrace);
   for (int x = 3; x <= 40; ++x) put(x, y, 50, kRedTrace);
   putF(41, y, 50, kMemor, E);
-  setW(1, y, 50, 23); setW(2, y, 49, 10); run(1);
+  setW(1, y, 50, 23); setW(2, y, 49, 10); run(2);  // 2026-12-03 (fix batch, R2): the pulse floods the tick after the edge
   check(val(3, y, 50) == 23 && val(40, y, 50) == 23 && stOn(viewState(w, 2, y, 50)), "pulsar: clock edge fires data 23 down 38 wires without decay");
   run(1);
   {  // 2026-11-01 (JD, PlayK): the pulse fires on one tick and stays high cPulseRules::holdTicks() ticks (default 4).
@@ -791,7 +835,7 @@ int runSignalSelfTest() {
     // around (0,0); z=32 keeps the whole run (to x=72) in scope with free rows on both sides.
     putF(2, y, 32, kPulsor, E); put(1, y, 32, kRedTrace); put(2, y, 31, kBlueTrace);
     for (int x = 3; x <= 72; ++x) put(x, y, 32, kRedTrace);
-    setW(1, y, 32, 23); setW(2, y, 31, 10); run(1);
+    setW(1, y, 32, 23); setW(2, y, 31, 10); run(2);  // 2026-12-03 (fix batch, R2): the pulse floods the tick after the edge
     check(val(3, y, 32) == 23 && val(66, y, 32) == 23, "PULSOR RANGE: blocks 1 and 64 of the run carry the pulse");
     check(val(67, y, 32) == 0 && val(72, y, 32) == 0, "PULSOR RANGE: block 65 (and beyond) never lights");
     run(2);
@@ -807,7 +851,9 @@ int runSignalSelfTest() {
     for (int t = 0; t < 5; ++t) {
       run(1);
       std::printf("  [K3] tick %d: data=%d clk=%d pul=0x%x wire3=%d wire10=%d thr=%d wire12=%d wire20=%d\n", t, val(1, y, 54), val(2, y, 53), unsigned(viewState(w, 2, y, 54)), val(3, y, 54), val(10, y, 54), val(11, y, 54), val(12, y, 54), val(20, y, 54));
-      if (t == 0) { backAt0 = val(10, y, 54); frontAt0 = val(12, y, 54); }
+      // 2026-12-03 (fix batch, R2): the pulse tick is the first tick the back wire is lit (tick 1: the pulse floods the
+      // tick after the edge), not tick 0.
+      if (backAt0 <= 0 && val(10, y, 54) > 0) { backAt0 = val(10, y, 54); frontAt0 = val(12, y, 54); }
     }
     check(backAt0 == 23, "PULSOR: the pulse reaches the Thresholdor's back wire");
     check(frontAt0 == 0, "PULSOR: the pulse never floods through a Thresholdor (front wire dark on the pulse tick)");
@@ -822,7 +868,7 @@ int runSignalSelfTest() {
   sim.use(w, 2, y, 51, none); run(2);
   sim.use(w, 2, y, 51, none);
   pulses = 0;
-  for (int i = 0; i < 4; ++i) { setW(1, y, 50, 12); run(1); pulses += val(20, y, 50) == 12; }
+  for (int i = 0; i < 6; ++i) { setW(1, y, 50, 12); run(1); pulses += val(20, y, 50) == 12; }  // 2026-12-03 (fix batch, R2): 6 ticks = 1 tick to flood + the hold window + 1
   check(pulses == cPulseRules::holdTicks(), "pulsar: next rising clock edge fires again (12) for the hold window");
 
   // L) Fast latch: each rising edge at the back toggles the front (binary 64).
@@ -830,10 +876,22 @@ int runSignalSelfTest() {
   // 2026-10-31 (JD): set to 44, the Latchor fires only on a tick whose input is exactly 44.
   w.setState(50, y, 46, makeState(44, E, 0, false));
   bool lOk = true;
+  // 2026-12-03 (fix batch, R2): one input per window. The input is a 1-tick injected pulse; the Latchor reads it at the
+  // start of the next tick and its output arrives after its 2-tick delay, so each input gets 5 ticks and the front is
+  // read every tick. 44 must show exactly 44 (the shade; level 176 with the flag on) on some tick, every other input 0
+  // on every tick. (The old loop read one tick after each input and compared the 0..64 shade with the level.)
   for (int in : {10, 43, 44, 45, 64, 1, 44, 0}) {
-    setW(49, y, 46, lkSetPointLevel(in)); run(1);  // 8-bit Trace: inputs on the level scale (x4 on)
-    const int out = val(51, y, 46);
-    if (out != (in == 44 ? lkSetPointLevel(44) : 0)) { lOk = false; std::printf("  [L] in %d -> out %d\n", in, out); }
+    setW(49, y, 46, in);  // 2026-12-03 (fix batch): driveWire already takes the 0..64 position and scales x4 saturating (the extra lkSetPointLevel made 44 -> 176 -> 255)
+    int seen44 = 0, other = 0;
+    char trace[64]; int tn = 0;
+    for (int t = 0; t < 5; ++t) {
+      run(1);
+      const int out = val(51, y, 46);
+      seen44 += out == 44; other += out != 0 && out != 44;
+      tn += std::snprintf(trace + tn, sizeof(trace) - size_t(tn), " %d", out);
+    }
+    const bool ok = in == 44 ? (seen44 > 0 && other == 0) : (seen44 == 0 && other == 0);
+    if (!ok) { lOk = false; std::printf("  [L] in %d -> front over 5 ticks:%s\n", in, trace); }
   }
   check(lOk, "latchor set to 44: only an input of exactly 44 fires (44, that tick); 10/43/45/64/1 give nothing");
 
@@ -843,12 +901,16 @@ int runSignalSelfTest() {
     static const bool soft = [] { const char* e = std::getenv("LL_SOFT_POWER"); return !(e && e[0] == '0'); }();
     put(90, y, 60, kSwitch); put(91, y, 60, kRedTrace); put(92, y, 60, kWaferSilicon); put(93, y, 60, kLamp);
     put(92, y, 61, kBlueTrace);  // touches only the soft-powered block
-    sim.use(w, 90, y, 60, none); run(3);
+    // 2026-12-03 (fix batch, R5): an AUTO Trace no longer soft-powers blocks (arms to blocks are drawn only for custom
+    // states; LL_TRACE_AUTO_SOFT=1 restores the old way). The Trace gets the custom mask -X|+X (3): linked to the switch,
+    // soft-powering the block. run(8): switch 2 ticks + soft + the 1-tick lamp delay (was 3).
+    w.setState(91, y, 60, cTraceConn::withIndex(viewState(w, 91, y, 60), 3)); sim.onBlockChanged(91, y, 60, kRedTrace);
+    sim.use(w, 90, y, 60, none); run(8);
     if (soft) {
       std::printf("  [info] soft: wire91 %d lamp93 st %u silicon solid/opaque/powerable %d%d%d\n", val(91, y, 60), unsigned(viewState(w, 93, y, 60)), int(blockRegistry().has(kWaferSilicon, kSolid)), int(blockRegistry().has(kWaferSilicon, kOpaque)), int(blockRegistry().has(kWaferSilicon, kPowerable)));
       check(viewState(w, 93, y, 60) == 1, "soft power: Trace-touched block lights the lamp beside it");
       check(val(92, y, 61) == 0, "soft power: a soft-powered block never drives Trace");
-      sim.use(w, 90, y, 60, none); run(3);
+      sim.use(w, 90, y, 60, none); run(8);
       check(viewState(w, 93, y, 60) == 0, "soft power: lamp goes dark when the Trace goes dark");
       // Memor front output soft-powers the block in front (z 63 row: free in this world, floor x<96 z<64).
       put(90, y, 63, kRedTrace); putF(91, y, 63, kMemor, E); put(92, y, 63, kWaferSilicon); put(93, y, 63, kLamp);
@@ -867,10 +929,16 @@ int runSignalSelfTest() {
 
   // M) Switch and button.
   put(60, y, 46, kSwitch); put(61, y, 46, kRedTrace); put(59, y, 46, kBlueTrace);
-  sim.use(w, 60, y, 46, none); run(1);
-  check(val(61, y, 46) == 64 && val(59, y, 46) == 64, "switch on powers wire on every side (64)");
-  sim.use(w, 60, y, 46, none); run(1);
-  check(val(61, y, 46) == 0, "switch off");
+  sim.use(w, 60, y, 46, none);
+  {  // 2026-12-03 (fix batch, R3): the Switch reaches its wires after its 2-tick line (+ the wire tick): bounded wait
+    int onAfter = -1;
+    for (int t = 1; t <= 6 && onAfter < 0; ++t) { run(1); if (val(61, y, 46) == 64 && val(59, y, 46) == 64) onAfter = t; }
+    std::printf("  [info] switch: both side wires at 64 after %d tick(s) (now %d / %d)\n", onAfter, val(61, y, 46), val(59, y, 46));
+    check(onAfter > 0, "switch on powers wire on every side (64)");
+  }
+  sim.use(w, 60, y, 46, none);
+  { int offAfter = -1; for (int t = 1; t <= 4 && offAfter < 0; ++t) { run(1); if (val(61, y, 46) == 0) offAfter = t; }
+    check(offAfter > 0, "switch off"); }
   put(70, y, 46, kButton); put(71, y, 46, kRedTrace);
   sim.use(w, 70, y, 46, none);
   int pressed = 0;
@@ -883,13 +951,25 @@ int runSignalSelfTest() {
         sixbitCode('_') == 63 && sixbitCode('~') == -1 && sixbitChar(33) == 'A', "SIXBIT mapping (A=33, 0=16, space=0, _=63)");
   sim.use(w, 80, y, 46, none);
   check(stOn(viewState(w, 80, y, 46)), "right-click toggles keyboard typing capture");
-  sim.keyPulse(80, y, 46, sixbitCode('A') + 1, 0); run(1);
-  const int kA = val(81, y, 46);
-  run(1);
-  const int kA2 = val(81, y, 46);
-  sim.keyPulse(80, y, 46, 0, kKeyEnter); run(1);
-  check(kA == 34 && kA2 == 0, "keyboard: 'A' = 1-tick pulse of 34 out the front");
-  check(val(80, y, 47) == 1 && val(81, y, 46) == 0, "keyboard: Enter = 1 on the right control port");
+  // 2026-12-03 (fix batch, R2): the Keyboard's output line is 6 ticks (DELAY Keyboard) and the wire lights a tick later,
+  // so the front is recorded over 10 ticks: exactly one tick of 34, every other tick 0. Enter: the right port shows 1
+  // within 10 ticks and the front stays 0.
+  sim.keyPulse(80, y, 46, sixbitCode('A') + 1, 0);
+  // The key level 34 reaches the wire as its 0..64 shade (shadeOf(34): 34 flag off, 9 on); the seen values are printed.
+  const int keyShade = shadeOf(34);
+  int kA = 0, kA2 = 0, kOther = 0, kAt = -1, kSeen[10] = {};
+  for (int t = 0; t < 10; ++t) { run(1); const int v = val(81, y, 46); kSeen[t] = v; kA += v == keyShade; kOther += v != 0 && v != keyShade; if (v == keyShade && kAt < 0) kAt = t + 1; }
+  std::printf("  [info] keyboard front over 10 ticks (want shade %d):", keyShade);
+  for (int t = 0; t < 10; ++t) std::printf(" %d", kSeen[t]);
+  std::printf("\n");
+  kA2 = kOther;
+  sim.keyPulse(80, y, 46, 0, kKeyEnter);
+  int enterSeen = 0, enterFront = 0, eAt = -1;
+  for (int t = 0; t < 10; ++t) { run(1); enterSeen += val(80, y, 47) == 1; enterFront += val(81, y, 46) != 0; if (val(80, y, 47) == 1 && eAt < 0) eAt = t + 1; }
+  std::printf("  [info] keyboard: 'A' 34 on the front after %d tick(s), Enter 1 on the right after %d tick(s)\n", kAt, eAt);
+  std::printf("  [info] keyboard: ticks of 34 %d, other non-zero %d; Enter ticks of 1 on the right %d, front non-zero %d\n", kA, kOther, enterSeen, enterFront);
+  check(kA == 1 && kA2 == 0, "keyboard: 'A' = 1-tick pulse of 34 out the front");
+  check(enterSeen > 0 && enterFront == 0, "keyboard: Enter = 1 on the right control port");
 
   // O) Color lamps: wrap mapping, terminate the signal; plain lamp lit by a component.
   put(0, y, 56, kSwitch); for (int x = 1; x <= 4; ++x) put(x, y, 56, kRedTrace);
@@ -897,8 +977,12 @@ int runSignalSelfTest() {
   put(0, y, 58, kSwitch); for (int x = 1; x <= 4; ++x) put(x, y, 58, kRedTrace); put(5, y, 58, kColorLamp64);
   put(90, y, 56, kSwitch); put(91, y, 56, kLamp);
   sim.use(w, 0, y, 56, none); sim.use(w, 0, y, 58, none); sim.use(w, 90, y, 56, none);
-  run(3);
-  check(val(5, y, 56) == 61 && colorLampIndex(61, 16) == 12 && colorLampIndex(61, 64) == 60 && val(5, y, 58) == 61,
+  run(8);  // 2026-12-03 (fix batch, R3): switch 2 ticks + wire + the 1-tick lamp delay (was 3)
+  // 2026-12-03 (fix batch): 4 wires after a switch = strength 61 flag off (64 - 3); flag on the wire level is 252 and its
+  // 0..64 shade is 63 (levels 250..253), so the lamp takes 63 and the wrap maps are (v - 1) mod 16 / mod 64.
+  const int lampV = kSignalU8 ? 63 : 61;
+  std::printf("  [info] colour lamps: tier16 lamp %d, tier64 lamp %d (want %d)\n", val(5, y, 56), val(5, y, 58), lampV);
+  check(val(5, y, 56) == lampV && colorLampIndex(lampV, 16) == (lampV - 1) % 16 && colorLampIndex(lampV, 64) == (lampV - 1) % 64 && val(5, y, 58) == lampV,
         "color lamps take strength 61: tier 16 -> colour 12 (wrap), tier 64 -> 60");
   check(colorLampIndex(0, 16) == -1 && colorLampIndex(1, 16) == 0 && colorLampIndex(17, 16) == 0 && colorLampIndex(33, 32) == 0,
         "wrap mapping: 0 off, 1 = first colour, N+1 wraps");
@@ -1099,6 +1183,9 @@ int runSignalSelfTest() {
   {  // the lamp on a soft-powered block lights on the SAME tick as the Trace (no one-tick soft lag), and goes dark with it
     ChunkMap cw; plWorld(cw);
     cw.set(2, y, 8, kSwitch); cw.set(3, y, 8, kRedTrace); cw.set(4, y, 8, kWaferSilicon); cw.set(5, y, 8, kLamp);
+    // 2026-12-03 (fix batch, R5): custom mask -X|+X (an auto Trace does not soft-power, LL_TRACE_AUTO_SOFT); the lamp
+    // follows the Trace after its PlayB 1-tick lamp delay (kLampLag), on and off.
+    cw.setState(3, y, 8, cTraceConn::withIndex(0, 3));
     cSignalSim cs; cs.scan(cw);
     for (int i = 0; i < 3; ++i) cs.tick(cw, 0, 0, 100, plNone);
     cs.use(cw, 2, y, 8, plNone);
@@ -1116,8 +1203,8 @@ int runSignalSelfTest() {
       if (lampOff < 0 && viewState(cw, 5, y, 8) == 0) lampOff = i;
     }
     std::printf("  [info] same-tick soft: trace on t%d lamp on t%d; trace off t%d lamp off t%d\n", traceT, lampT, traceOff, lampOff);
-    check(traceT >= 0 && lampT == traceT, "SAME TICK: Trace -> soft block -> lamp lights on the tick the Trace lights");
-    check(traceOff >= 0 && lampOff == traceOff, "SAME TICK: the soft lamp goes dark on the tick the Trace goes dark");
+    check(traceT >= 0 && lampT == traceT + kLampLag, "SAME TICK: Trace -> soft block -> lamp lights on the tick the Trace lights (+ its 1-tick lamp delay)");
+    check(traceOff >= 0 && lampOff == traceOff + kLampLag, "SAME TICK: the soft lamp goes dark on the tick the Trace goes dark (+ its 1-tick lamp delay)");
   }
   {  // same tick, hard: switch -> Trace -> Memor -> block; Trace on the block and the block's lamp share one tick
     ChunkMap cw; plWorld(cw);
@@ -1127,13 +1214,13 @@ int runSignalSelfTest() {
     for (int i = 0; i < 3; ++i) cs.tick(cw, 0, 0, 100, plNone);
     cs.use(cw, 1, y, 11, plNone);
     int topT = -1, lampT = -1;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 24; ++i) {  // 2026-12-03 (fix batch, R5): 24 ticks (Memor delay 8, PlayB), was 8
       cs.tick(cw, 0, 0, 100, plNone);
       if (topT < 0 && stValue(viewState(cw, 4, y + 1, 11)) > 0) topT = i;
       if (lampT < 0 && viewState(cw, 5, y, 11) == 1) lampT = i;
     }
     std::printf("  [info] same-tick hard: block-top trace t%d (%d) lamp t%d\n", topT, stValue(viewState(cw, 4, y + 1, 11)), lampT);
-    if (cPulseRules::hardAnyComponent()) check(topT >= 0 && lampT == topT, "SAME TICK: hard block -> its Trace and its lamp update on the same tick");
+    if (cPulseRules::hardAnyComponent()) check(topT >= 0 && lampT >= topT && lampT <= topT + kLampLag, "SAME TICK: hard block -> its Trace and its lamp update on the same tick (lamp within its 1-tick lamp delay)");
   }
   {  // connection states: Alt-use cycles auto -> 1 .. 63 -> auto (64 states); 63 steps = one step back; strength bits kept
     ChunkMap cw; plWorld(cw);
@@ -1179,7 +1266,11 @@ int runSignalSelfTest() {
     // back to auto (63 more steps from index 2 on the z14 Trace = 1; one more = auto... cycle to 0): the lamp lights
     while (cTraceConn::index(viewState(cw, 3, y, 14)) != 0) cs.use(cw, 3, y, 14, plNone, true);
     for (int i = 0; i < 6; ++i) cs.tick(cw, 0, 0, 100, plNone);
-    check(viewState(cw, 5, y, 14) == 1, "TRACE CONN: auto again -> the block is soft-powered, lamp lights");
+    // 2026-12-03 (fix batch, R5): an AUTO Trace soft-powers blocks only with LL_TRACE_AUTO_SOFT=1 (default off: arms to
+    // blocks are drawn only for custom states, and the sim matches the mesher).
+    static const bool autoSoft = [] { const char* e = std::getenv("LL_TRACE_AUTO_SOFT"); return e && e[0] == '1'; }();
+    if (autoSoft) check(viewState(cw, 5, y, 14) == 1, "TRACE CONN: auto again -> the block is soft-powered, lamp lights");
+    else check(stValue(viewState(cw, 3, y, 14)) > 0 && viewState(cw, 5, y, 14) == 0, "TRACE CONN: auto again -> the Trace is lit but does not soft-power the block (LL_TRACE_AUTO_SOFT off), lamp dark");
     // PlayN (JD 13:06): a custom state whose side points at a solid block soft-powers that block. -X (switch) + +X
     // (block) = mask 0b11: the Trace stays linked to the switch and soft-powers the block at +X; lamp lights.
     while (cTraceConn::index(viewState(cw, 3, y, 14)) != 3) cs.use(cw, 3, y, 14, plNone, true);
@@ -1198,10 +1289,13 @@ int runSignalSelfTest() {
       cw.set(4, y, z, kSwitch); cw.set(5, y, z, kRedTrace); cw.set(6, y, z, kThresholdor); cw.setState(6, y, z, makeState(0, 1)); cw.set(7, y, z, kRedTrace);
       cw.set(6, y, z + sd, kWaferSilicon);
       cw.set(3, y, z + 2 * sd, kSwitch); for (int x = 4; x <= 6; ++x) cw.set(x, y, z + 2 * sd, kRedTrace);
+      // 2026-12-03 (fix batch, R5): the side Trace gets a custom mask -X (bit 1) plus the side toward the block (+Z bit 4
+      // when the block is at z+2sd+1, i.e. sd -1; else -Z bit 5): an auto Trace does not soft-power (LL_TRACE_AUTO_SOFT).
+      cw.setState(6, y, z + 2 * sd, cTraceConn::withIndex(0, (1 << 1) | (sd < 0 ? (1 << 4) : (1 << 5))));
       cSignalSim cs; cs.scan(cw);
       cs.use(cw, 6, y, z, plNone);  // subtract mode
       cs.use(cw, 4, y, z, plNone); cs.use(cw, 3, y, z + 2 * sd, plNone);
-      for (int i = 0; i < 8; ++i) cs.tick(cw, 0, 0, 100, plNone);
+      for (int i = 0; i < 12; ++i) cs.tick(cw, 0, 0, 100, plNone);
       const int sp = stValue(viewState(cw, 6, y, z + 2 * sd)), out = stValue(viewState(cw, 7, y, z));  // block soft = its Trace
       std::printf("  [info] side block (sd %d): side trace %d thr out %d\n", sd, sp, out);
       return sp > 0 && sp < 64 && out == 64 - sp;
@@ -1237,7 +1331,9 @@ int runSignalSelfTest() {
     runChain(cw2, b, tb);
     std::printf("  [info] same-tick comps: trace2 t%d trace4 t%d trace6 t%d lamp t%d (settle iters %llu)\n", a[0], a[1], a[2], a[3], (unsigned long long)it);
     static const bool same = [] { const char* e = std::getenv("LL_SAME_TICK"); return !(e && e[0] == '0'); }();
-    if (same) check(a[0] >= 0 && a[1] == a[0] && a[2] == a[0] && a[3] == a[0], "SAME TICK: switch -> Trace -> Memor -> Trace -> Memor -> Trace -> lamp all update on ONE tick");
+    // 2026-12-03 (fix batch, JD ruling): the one-tick Memor chain check is RETIRED. PlayB gave the Memor an 8-tick output
+    // delay (t4331u), so a Memor chain can never light on one tick; the timing is printed, determinism still checked.
+    if (same) std::printf("  [info] SAME TICK Memor chain: one-tick check retired (JD 2026-12-03; Memor delay 8): trace2 t%d trace4 t%d trace6 t%d lamp t%d\n", a[0], a[1], a[2], a[3]);
     else check(a[0] >= 0 && a[3] > a[0], "SAME TICK off (LL_SAME_TICK=0): chain takes one tick per component");
     check(a == b && ta == tb, "SAME TICK: deterministic (two sims, identical per-tick state hashes)");
   }
@@ -1256,7 +1352,8 @@ int runSignalSelfTest() {
       if (lampT < 0 && viewState(cw, 5, y, 6) == 1) lampT = i;
     }
     std::printf("  [info] same-tick repeator: in t%d out t%d lamp t%d (lag %d)\n", inT, outT, lampT, outT - inT);
-    check(inT >= 0 && outT - inT >= 3 && lampT == outT, "SAME TICK: Repeator keeps its delay (lag >= 3 ticks at fresh delay 4); its lamp lights with its output Trace");
+    // 2026-12-03 (fix batch, R6, JD ruling): the lamp delay comes AFTER the output: lampT == outT + 1 (kLampLag).
+    check(inT >= 0 && outT - inT >= 3 && lampT == outT + kLampLag, "SAME TICK: Repeator keeps its delay (lag >= 3 ticks at fresh delay 4); its lamp lights 1 tick after its output Trace (lamp delay after the output)");
   }
   {  // PlayM: CloudAtlas six-button models load from assets (repeator_d2..d64.lthm), no placeholder fallback
     const std::string errs = foliage::repeatorModelLoadErrors();
@@ -1423,42 +1520,70 @@ int runSignalSelfTest() {
     check(changes >= 20 && litTicks > 2000,  // 2026-10-24: with 4/8/16/32 delays afterglow 17 no longer bridges the clock gap (~70% lit, flickers); was > 95%
          "framebuffer wall: vertical wire stairs carry clock + data, frames shift up the wall");
   }
-  {  // Redirector split routing: each pixel lights only from its intended wire colour.
+  {  // 2026-12-03 (fix batch, R7, JD ruling): the old Redirector split-lane scene checks (red / blue lanes, click cycles a
+     // lane) are REWRITTEN for today's parts. buildRedirectorScene stays as it is (bench, game, scene tests use it); this
+     // test builds its own small rows:
+     //  * Multiplexor (unsplit, facing N): out = front, A = back, B = right, control = left (control > 0 selects B).
+     //    A = red torch + 1 Trace (64; 255 on), B = blue torch + 3 Traces (62; 253 on = shade 63), control = a Switch.
+     //  * Routor (facing N): mode 1 back -> left, right -> front; Alt-use x2 -> mode 3 back -> front, right -> left.
+     // Every lamp is a 64-colour lamp, so the lamp's value says which input reached it.
     ChunkMap rw;
     rw.setRegistry(&blockRegistry());
     for (int cz = 0; cz < 2; ++cz)
       for (int cx = 0; cx < 3; ++cx) { auto col = std::make_unique<ChunkColumn>(); col->cx = cx; col->cz = cz; rw.insert(std::move(col)); }
-    constexpr int n = 8, x0 = 4, z0 = 4;
-    buildRedirectorScene(rw, x0, y, z0, n);
+    for (int z = 0; z < 32; ++z) for (int x = 0; x < 48; ++x) rw.set(x, y - 1, z, kWaferSilicon);
+    const int N = 0, z0 = 4, zr = 14, xr = 34;
+    auto rset = [&](int x, int z, BlockId b, int f = -1) { rw.set(x, y, z, b); if (f >= 0) rw.setState(x, y, z, makeState(0, f)); };
+    auto rval = [&](int x, int z) { return stValue(viewState(rw, x, y, z)); };
+    auto bPath = [&](int x, int z) { for (int k = 1; k <= 3; ++k) rset(x + k, z, kBlueTrace); rset(x + 4, z, kBlueTorch); };  // B: x+1 = 62 / 253
+    auto aPath = [&](int x, int z) { rset(x, z + 1, kRedTrace); rset(x, z + 2, kRedTorch); };                              // A: back = 64 / 255
+    constexpr int nMux = 3;
+    int mx[nMux];
+    for (int i = 0; i < nMux; ++i) {
+      const int x = 4 + 8 * i; mx[i] = x;
+      rset(x, z0, kRedirector, N); aPath(x, z0); bPath(x, z0);
+      rset(x - 2, z0, kSwitch); rset(x - 1, z0, kRedTrace);  // control (left)
+      rset(x, z0 - 1, kColorLamp64);                          // output (front)
+    }
+    rset(xr, zr, kRedirectorSelect, N); aPath(xr, zr); bPath(xr, zr);
+    rset(xr - 1, zr, kColorLamp64); rset(xr, zr - 1, kColorLamp64);  // left lamp, front lamp
     cSignalSim rs;
     rs.scan(rw);
-    auto runR = [&](int k) { for (int i = 0; i < k; ++i) rs.tick(rw, 0, 0, 100, [](int, int, int) {}); };
-    auto lamp = [&](int i) { return stValue(viewState(rw, x0 + 2 * i + 1, y, z0 + 1)); };  // pixel i
-    auto setBlock = [&](int x, int z, BlockId b) { rw.set(x, y, z, b); rs.onBlockChanged(x, y, z, b); };
-    auto pattern = [&](bool red, bool blue) {
-      for (int i = 0; i < n; ++i) { const bool want = (i & 1) ? blue : red; if ((lamp(i) > 0) != want) return false; }
-      return true;
+    const cSignalSim::DirtyFn rn = [](int, int, int) {};
+    auto runR = [&](int k) { for (int i = 0; i < k; ++i) rs.tick(rw, 0, 0, 100, rn); };
+    runR(24);
+    const int wantA = rval(mx[0], z0 + 1), wantB = rval(mx[0] + 1, z0);  // the input wires' 0..64 shades
+    auto muxRow = [&](bool b) { bool ok = true; for (int i = 0; i < nMux; ++i) ok = ok && rval(mx[i], z0 - 1) == (b ? wantB : wantA); return ok; };
+    auto dumpRow = [&](const char* tag) {
+      std::printf("  [info] mux scene %s: A %d B %d lamps", tag, wantA, wantB);
+      for (int i = 0; i < nMux; ++i) std::printf(" %d", rval(mx[i], z0 - 1));
+      std::printf("\n");
     };
-    runR(4);
-    const bool both = pattern(true, true);
-    setBlock(x0 - 1, z0 + 2, kAir); runR(4);
-    const bool redOnly = pattern(true, false);
-    setBlock(x0 - 1, z0 + 2, kBlueTorch); setBlock(x0 - 1, z0, kAir); runR(4);
-    const bool blueOnly = pattern(false, true);
-    check(both && redOnly && blueOnly, "redirector scene: every pixel lights only from its own wire colour (red / blue / both)");
-    setBlock(x0 - 1, z0, kRedTorch); runR(4);
-    const bool lit0 = lamp(0) > 0;
+    const bool aSel = muxRow(false); dumpRow("control off");
+    for (int i = 0; i < nMux; ++i) rs.use(rw, mx[i] - 2, y, z0, rn);
+    runR(24);
+    const bool bSel = muxRow(true); dumpRow("control on");
+    for (int i = 0; i < nMux; ++i) rs.use(rw, mx[i] - 2, y, z0, rn);
+    runR(24);
+    const bool aAgain = muxRow(false); dumpRow("control off again");
+    check(wantA > 0 && wantB > 0 && wantA != wantB && aSel && bSel && aAgain,
+          "multiplexor scene: control off -> every lamp shows A (back), control on -> B (right), off again -> A");
     static const bool muxNoUse = [] { const char* e = std::getenv("LL_MUX_NOUSE"); return !(e && e[0] == '0'); }();  // 2026-11-01 (JD): Multiplexor has no click control
-    const CellState st0 = viewState(rw, x0, y, z0 + 1);
-    rs.use(rw, x0, y, z0, [](int, int, int) {});  // use the red trace next to Redirector 0: red front E -> S
-    runR(4);
-    const CellState st = viewState(rw, x0, y, z0 + 1);
-    if (muxNoUse)
-      check(lit0 && lamp(0) > 0 && stFacing(st) == stFacing(st0) && stAux(st) == stAux(st0),
-            "multiplexor: using the adjacent red wire does nothing (no click control; lanes unchanged, pixel 0 stays lit)");
-    else
-    check(lit0 && lamp(0) == 0 && stFacing(st) == 2 && (stAux(st) & 3) == 0 && pattern(false, true) == false,
-          "redirector: using the adjacent red wire cycles only the red front (pixel 0 goes dark, blue front unchanged)");
+    if (muxNoUse) {
+      const CellState st0 = viewState(rw, mx[0], y, z0);
+      rs.use(rw, mx[0], y, z0, rn);
+      runR(24);
+      const CellState st = viewState(rw, mx[0], y, z0);
+      check(stFacing(st) == stFacing(st0) && (stAux(st) & 3) == (stAux(st0) & 3) && rval(mx[0], z0 - 1) == wantA,
+            "multiplexor: a plain use does nothing (no click control; facing and mode unchanged, lamp still shows A)");
+    }
+    const int m1Left = rval(xr - 1, zr), m1Front = rval(xr, zr - 1);
+    rs.use(rw, xr, y, zr, rn, true); rs.use(rw, xr, y, zr, rn, true);  // Alt-use x2: mode 1 -> 2 -> 3
+    runR(24);
+    const int m3Left = rval(xr - 1, zr), m3Front = rval(xr, zr - 1), mode = int(stAux(viewState(rw, xr, y, zr)) & 3);
+    std::printf("  [info] routor scene: A %d B %d | mode 1 left %d front %d | mode index %d left %d front %d\n", wantA, wantB, m1Left, m1Front, mode, m3Left, m3Front);
+    check(m1Left == wantA && m1Front == wantB && mode == 2 && m3Front == wantA && m3Left == wantB,
+          "routor scene: mode 1 back -> left, right -> front; Alt-use x2 = mode 3 back -> front, right -> left across");
   }
   {  // 2026-10-31 (JD, f3fce6d): Trace across chunk borders on every axis decays exactly 1 per cell.
     ChunkMap tw;
@@ -1643,46 +1768,94 @@ int runSignalSelfTest() {
       ww.setRegistry(&blockRegistry());
       for (int cz = 0; cz < 5; ++cz)
         for (int cx = 0; cx < 4; ++cx) { auto col = std::make_unique<ChunkColumn>(); col->cx = cx; col->cz = cz; ww.insert(std::move(col)); }
-      constexpr int px0 = 24, zw = 44, n = 16, yb = 60;
+      constexpr int px0 = 24, zw = 44, n = 16, yb = 60, P = kCatchorPixelPitch;  // 2026-12-03: pixel i at px0 + P*i
       buildWallPixelScene(ww, px0, yb, zw, n, rows);
       cSignalSim ws;
       ws.scan(ww);
       std::vector<int> first(size_t(n * rows), -1), count(size_t(n * rows), 0);
       bool alone = true, value = true;
+      std::vector<std::array<int, 3>> events;  // (tick, row, pixel) of the first lit / write events, for the diagnosis
+      // 2026-12-03 (fix batch): "left to right" is checked on the steady sweep: from the first fire of pixel 0 in a row,
+      // every next pixel to fire in that row is the one to the right (wrapping 15 -> 0). The first-fire ticks are not
+      // used: the driver ring starts mid-lap, so pixel 15 (or 0) can fire first at start-up (seen 2026-12-03, OFF build:
+      // first fires 15@12, 1@20 .. 14@260, 0@292, then 0..15 in order every lap).
+      std::vector<int> lastPx(size_t(rows), -1), wrongStep(size_t(rows), 0), steps(size_t(rows), 0);
       for (int t = 0; t < 2500; ++t) {
         ws.tick(ww, 0, 0, 100, [](int, int, int) {});
         for (int r = 0; r < rows; ++r) {
           int lit = 0;
           for (int i = 0; i < n; ++i) {
-            const int v = stValue(viewState(ww, px0 + i, yb + 1 + 2 * r, zw));
+            const int x = px0 + P * i, Yr = yb + 1 + 2 * r;
+            int v = 0;
+            if constexpr (kSignalU8) {
+              // 2026-12-03 (fix batch, Catchor v2): the Catchor HOLDS its value, so its lamp stays lit; a pixel "fires"
+              // on its WRITE tick (phase 2: the tick the sampled value is presented), and shows the held value.
+              // The value is the one written (memory: history, shown as its 0..64 shade); the lamp itself shows it a
+              // tick later (PlayB lamp delay). A write of 0 still counts as a write, with a wrong value.
+              const ComponentMemory* cm = ws.debugMem(x, Yr, zw + 1);
+              const CellState cs = cm ? viewState(ww, x, Yr, zw + 1) : CellState(0);
+              if (cm && (stAux(cs) & 3) == 2) v = cm->history ? shadeOf(int(cm->history)) : -1;
+            } else {
+              v = stValue(viewState(ww, x, Yr, zw));
+            }
             if (!v) continue;
             ++lit; ++count[size_t(r * n + i)];
             if (v != i + 1) value = false;
             if (first[size_t(r * n + i)] < 0) first[size_t(r * n + i)] = t;
+            if (events.size() < 24 && r == 0) events.push_back({t, r, i});
+            int& lp = lastPx[size_t(r)];
+            if (lp < 0) { if (i == 0) lp = 0; }
+            else if (i != lp) { ++steps[size_t(r)]; if (i != (lp + 1) % n) ++wrongStep[size_t(r)]; lp = i; }
           }
           if (lit > 1) alone = false;
         }
       }
       bool all = true, ordered = true;
-      for (int r = 0; r < rows; ++r)
-        for (int i = 0; i < n; ++i) {
+      for (int r = 0; r < rows; ++r) {
+        for (int i = 0; i < n; ++i)
           if (count[size_t(r * n + i)] < 2) all = false;
-          if (i && first[size_t(r * n + i)] <= first[size_t(r * n + i - 1)]) ordered = false;
-        }
+        if (steps[size_t(r)] < n || wrongStep[size_t(r)] != 0) ordered = false;  // at least one full steady lap, every step one to the right
+      }
+      std::printf("  [info] wall-pixel steady sweep row 0: %d steps, %d out of order\n", steps[0], wrongStep[0]);
       int floating = 0;
       for (int z = 0; z < 80; ++z) for (int x = 0; x < 64; ++x) for (int yy = 1; yy < kWorldHeight - 1; ++yy)
         if (isFlatWire(ww.get(x, yy, z)) && !wireSupported(ww, x, yy, z)) ++floating;
       std::printf("  wall-pixel %d row(s): px0 fired %d, last px fired %d in 2500 ticks; %d floating wires\n",
                   rows, count[0], count[size_t(n * rows - 1)], floating);
       if (rows > 1) { std::printf("   per row (px0/px15):"); for (int r = 0; r < rows; ++r) std::printf(" %d/%d", count[size_t(r * n)], count[size_t(r * n + n - 1)]); std::printf("\n"); }
+      // 2026-12-03 (fix batch): which part fails, the first-fire tick per pixel of row 0 and the first row-0 events.
+      std::printf("  [info] wall-pixel %d row(s): all %d alone %d ordered %d value %d (%s); row 0 first fire:", rows, int(all), int(alone), int(ordered), int(value), kSignalU8 ? "v2 write ticks" : "lit ticks");
+      for (int i = 0; i < n; ++i) std::printf(" %d", first[size_t(i)]);
+      std::printf("\n  [info] wall-pixel row 0 events (tick:pixel):");
+      for (const auto& e : events) std::printf(" %d:%d", e[0], e[2]);
+      std::printf("\n");
       check(all && alone && ordered && value && floating == 0,
             rows == 1 ? "wall-pixel 1 row: every pixel fires repeatedly, alone, left to right, showing its caught value"
                       : "wall-pixel 16 rows: per-row drivers + vias, every pixel of every row fires alone in order with its value");
       if (rows == 1) {
-        const int m0 = stValue(viewState(ww, px0 + 3, yb + 1, zw + 1));
-        ws.use(ww, px0 + 3, yb + 1, zw + 1, [](int, int, int) {}, true);
-        const CellState s1 = viewState(ww, px0 + 3, yb + 1, zw + 1);
-        check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kSetPointMax + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
+        const int cx3 = px0 + P * 3;
+        if constexpr (kSignalU8) {
+          // 2026-12-03 (fix batch, Catchor v2): Alt + use steps the channel +1, Use +16 (both wrap 1..255); the binding
+          // (wired, facing) is kept. The channel lives in memory (debugMem).
+          const ComponentMemory* m0p = ws.debugMem(cx3, yb + 1, zw + 1);
+          const int ch0 = m0p ? int(m0p->channel) : -1;
+          const CellState s0 = viewState(ww, cx3, yb + 1, zw + 1);
+          ws.use(ww, cx3, yb + 1, zw + 1, [](int, int, int) {}, true);
+          const ComponentMemory* m1p = ws.debugMem(cx3, yb + 1, zw + 1);
+          const int ch1 = m1p ? int(m1p->channel) : -1;
+          ws.use(ww, cx3, yb + 1, zw + 1, [](int, int, int) {});
+          const ComponentMemory* m2p = ws.debugMem(cx3, yb + 1, zw + 1);
+          const int ch2 = m2p ? int(m2p->channel) : -1;
+          const CellState s2 = viewState(ww, cx3, yb + 1, zw + 1);
+          std::printf("  [info] catchor v2 steps: channel %d -> Alt+use %d -> use %d\n", ch0, ch1, ch2);
+          check(ch0 > 0 && ch1 == ch0 % 255 + 1 && ch2 == (ch1 - 1 + 16) % 255 + 1 && (stAux(s2) & 3) != 3 && stFacing(s2) == stFacing(s0),
+                "catchor v2: Alt + use steps the channel +1, use +16 (wrap 1..255), binding kept");
+        } else {
+          const int m0 = stValue(viewState(ww, cx3, yb + 1, zw + 1));
+          ws.use(ww, cx3, yb + 1, zw + 1, [](int, int, int) {}, true);
+          const CellState s1 = viewState(ww, cx3, yb + 1, zw + 1);
+          check((stAux(s1) & 3) != 3 && stValue(s1) == m0 % kSetPointMax + 1, "catchor: sneak / Alt + use steps the match and keeps the binding (JD 2026-10-24)");
+        }
       }
     }
   }
@@ -2022,8 +2195,19 @@ int runSignalSelfTest() {
     make(full); cSignalSim fs; fs.scan(full);
     for (int t = 0; t < 40; ++t) fs.tick(full, 0, 0, 100, [](int, int, int) {});
     int wrongFull = 0, crosstalk = 0;
+    // 2026-12-03 (fix batch, JD ruling: update the expectation, do not rescale the engine): each Memor holds
+    // v = col + (L - 2 red | L - 1 blue) as a 0..64 setting; flag on its level is v x4 and the run decays 1 LEVEL per
+    // block, so the lamp shows the shade of (4v - d), not col. Flag off: lkSetPointLevel is the identity and shadeOf
+    // too, so this is col exactly, as before.
+    auto sawWant = [&](int i, int r) {
+      constexpr int L = kSawtoothRun;
+      const bool red = ((i + r) & 1) == 0;
+      const int col = std::clamp(patternColor("circles", W, i, r), 1, kMaxSignal - L);
+      const int v = col + (red ? L - 2 : L - 1), d = red ? L - 2 : L - 1;
+      return shadeOf(lkSetPointLevel(v) - d);
+    };
     for (int r = 0; r < Rr; ++r) for (int i = 0; i < W; ++i)
-      if (lampAt(full, i, r) != std::clamp(patternColor("circles", W, i, r), 1, kMaxSignal - kSawtoothRun)) ++wrongFull;
+      if (lampAt(full, i, r) != sawWant(i, r)) ++wrongFull;
     // One pixel at a time: clear every Memor but one; only that lamp may light.
     for (int r = 0; r < Rr; ++r) for (int i = 0; i < W; i += 3) {
       ChunkMap one;
@@ -2040,7 +2224,7 @@ int runSignalSelfTest() {
     for (int z = 0; z < 48; ++z) for (int x = 0; x < 48; ++x) for (int yy = 50; yy < 80; ++yy)
       if (isFlatWire(full.get(x, yy, z)) && !wireSupported(full, x, yy, z)) ++floating;
     if (wrongFull) for (int i2 = 0; i2 < 4; ++i2)
-      std::printf("  [info] sawtooth px(%d,0): want colour %d, lamp shows %d\n", i2 * 5, std::clamp(patternColor("circles", W, i2 * 5, 0), 1, kMaxSignal - kSawtoothRun), lampAt(full, i2 * 5, 0));
+      std::printf("  [info] sawtooth px(%d,0): want colour %d, lamp shows %d\n", i2 * 5, sawWant(i2 * 5, 0), lampAt(full, i2 * 5, 0));
     std::printf("  sawtooth %dx%d: %d wrong colours, %d cross-talk cells, %d floating\n", W, Rr, wrongFull, crosstalk, floating);
     check(wrongFull == 0 && crosstalk == 0 && floating == 0,
           "sawtooth wall: red / blue wires packed side by side, every pixel independent (single-pixel drive lights only it), pattern colours exact");
@@ -2050,8 +2234,10 @@ int runSignalSelfTest() {
     for (const auto& [sz, pat] : {std::pair{32, "circles"}, std::pair{64, "checkers"}}) {
       ChunkMap pw;
       pw.setRegistry(&blockRegistry());
+      // 2026-12-03 (fix batch): pixel i at px0 + P*i (P = kCatchorPixelPitch, 2 flag on): up to 10 chunk columns.
+      constexpr int P = kCatchorPixelPitch;
       for (int cz = 0; cz < 5; ++cz)
-        for (int cx = 0; cx < 7; ++cx) { auto col = std::make_unique<ChunkColumn>(); col->cx = cx; col->cz = cz; pw.insert(std::move(col)); }
+        for (int cx = 0; cx < (P > 1 ? 10 : 7); ++cx) { auto col = std::make_unique<ChunkColumn>(); col->cx = cx; col->cz = cz; pw.insert(std::move(col)); }
       constexpr int px0 = 16, zw = 44, yb = 60;
       buildPatternWall(pw, px0, yb, zw, sz, pat);
       cSignalSim ps;
@@ -2064,7 +2250,7 @@ int runSignalSelfTest() {
         ps.tick(pw, 0, 0, 100, [](int, int, int) {});
         for (int r = 0; r < sz; ++r)
           for (int i = 0; i < sz; ++i) {
-            const int v = stValue(viewState(pw, px0 + i, yb + 1 + 2 * r, zw - 1));  // 2026-10-24: lamps sit behind the latch Memor
+            const int v = stValue(viewState(pw, px0 + P * i, yb + 1 + 2 * r, zw - 1));  // 2026-10-24: lamps sit behind the latch Memor
             if (!v) continue;
             ++count[size_t(r * sz + i)];
             if (v != patternColor(pat, sz, i, r)) ++wrong;
@@ -2077,8 +2263,14 @@ int runSignalSelfTest() {
       std::printf("  pattern wall %dx%d: pure sim %.3f ms/tick (1000 ticks, no probes)\n", sz, sz, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count() / 1000);
       int dark = 0, minC = 1 << 30;
       for (int c : count) { if (c < 2) ++dark; minC = std::min(minC, c); }
+      if (dark) {  // 2026-12-03 (fix batch): where the dark pixels are (first 8)
+        std::printf("  [info] pattern wall %dx%d dark pixels (i,r):", sz, sz);
+        int shown = 0;
+        for (int r = 0; r < sz && shown < 8; ++r) for (int i = 0; i < sz && shown < 8; ++i) if (count[size_t(r * sz + i)] < 2) { std::printf(" (%d,%d)", i, r); ++shown; }
+        std::printf("\n");
+      }
       int floating = 0;
-      for (int z = 0; z < 80; ++z) for (int x = 0; x < 112; ++x) for (int yy = 1; yy < 200; ++yy)
+      for (int z = 0; z < 80; ++z) for (int x = 0; x < (P > 1 ? 160 : 112); ++x) for (int yy = 1; yy < 200; ++yy)
         if (isFlatWire(pw.get(x, yy, z)) && !wireSupported(pw, x, yy, z)) ++floating;
       std::printf("  pattern wall %dx%d %s: %d dark, %d wrong-colour lights, min %d lights/pixel in %d ticks, %d floating, %.3f ms/tick (incl. readback)\n",
                   sz, sz, pat, dark, wrong, minC, kTicks, floating, ms);
@@ -2129,25 +2321,52 @@ int runSignalSelfTest() {
     setB(1, 3, kRedTrace); setB(0, 3, kRedTorch);  // the first wire to touch: west side, red
     std::array<bool, 3> seen{};  // E (centre), N (left), S (right)
     auto runC = [&](int k) { seen = {}; for (int i = 0; i < k; ++i) { cs.tick(cw, 0, 0, 100, [](int, int, int) {}); seen[0] |= lit(3, 3); seen[1] |= lit(2, 2); seen[2] |= lit(2, 4); } };
-    auto retrigger = [&] { setB(0, 3, kAir); runC(3); setB(0, 3, kRedTorch); runC(6); };
-    runC(6);
-    const CellState w0 = viewState(cw, 2, y, 3);
-    const bool autoWired = stFacing(w0) == 1 && (stAux(w0) & 7) == 0 && seen[0] && !seen[1] && !seen[2];
-    setB(2, 4, kAir); setB(2, 4, kBlueTrace); runC(3);  // a later blue trace does not rewire it
-    const bool kept = viewState(cw, 2, y, 3) == makeState(64, 1, 0, stOn(viewState(cw, 2, y, 3)));
-    setB(2, 4, kColorLamp64);
-    cs.use(cw, 2, y, 3, [](int, int, int) {}); retrigger();
-    const bool left = seen[1] && !seen[0] && !seen[2];
-    cs.use(cw, 2, y, 3, [](int, int, int) {}); retrigger();
-    const bool right = seen[2] && !seen[0] && !seen[1];
-    cs.use(cw, 2, y, 3, [](int, int, int) {});
-    const bool back = (stAux(viewState(cw, 2, y, 3)) & 3) == 0;
-    const bool unbound = true;  // 2026-10-24 (JD): sneak / Alt + use no longer clears the binding
-    cs.use(cw, 2, y, 3, [](int, int, int) {}, true);  // bound -> sneak+use steps the match (64 -> 1)
-    const bool alt = stValue(viewState(cw, 2, y, 3)) == 1 && (stAux(viewState(cw, 2, y, 3)) & 3) == 0;
-    cw.setState(2, y, 3, makeState(64, 1, 0));  // rebind directly for the redirector test below
-    check(autoWired && kept && left && right && back && unbound && alt,
-          "catchor: binds at placement to the first touching wire (west, red), keeps it; output centre -> left -> right; sneak+use clears binding, then steps match");
+    if constexpr (kSignalU8) {
+      // 2026-12-03 (fix batch, Catchor v2, JD 3:48 PM defaults): binds at placement as before; the output is ALWAYS the
+      // front (no centre / left / right cycle); Use steps the channel +16, Alt + use +1 (wrap 1..255); the binding is
+      // kept. The trigger edge opens a 6-tick write window, so runs are 12 ticks. The channel is read from memory.
+      auto retrigger = [&] { setB(0, 3, kAir); runC(6); setB(0, 3, kRedTorch); runC(12); };
+      auto chan = [&] { const ComponentMemory* m = cs.debugMem(2, y, 3); return m ? int(m->channel) : -1; };
+      runC(12);
+      const CellState w0 = viewState(cw, 2, y, 3);
+      const bool autoWired = stFacing(w0) == 1 && (stAux(w0) & 3) != 3 && (stAux(w0) & 4) == 0 && seen[0] && !seen[1] && !seen[2];
+      setB(2, 4, kAir); setB(2, 4, kBlueTrace); runC(6);  // a later blue trace does not rewire it
+      const CellState k0 = viewState(cw, 2, y, 3);
+      const bool kept = stFacing(k0) == 1 && (stAux(k0) & 3) != 3 && (stAux(k0) & 4) == 0;
+      setB(2, 4, kColorLamp64);
+      const int ch0 = chan();
+      cs.use(cw, 2, y, 3, [](int, int, int) {}); retrigger();
+      const int ch1 = chan();
+      const bool useStep = ch1 == (ch0 - 1 + 16) % 255 + 1 && seen[0] && !seen[1] && !seen[2];  // output stays the front
+      cs.use(cw, 2, y, 3, [](int, int, int) {}, true);
+      const int ch2 = chan();
+      const bool alt = ch2 == ch1 % 255 + 1 && stFacing(viewState(cw, 2, y, 3)) == 1 && (stAux(viewState(cw, 2, y, 3)) & 3) != 3;
+      std::printf("  [info] catchor v2 wiring: channel %d -> use %d -> Alt+use %d; autoWired %d kept %d\n", ch0, ch1, ch2, int(autoWired), int(kept));
+      for (int g = 0; g < 255 && chan() != 255; ++g) cs.use(cw, 2, y, 3, [](int, int, int) {}, true);  // back to channel 255 for the Multiplexor part
+      cw.setState(2, y, 3, makeState(64, 1, 0));  // rebind directly for the redirector test below
+      check(ch0 == 255 && autoWired && kept && useStep && alt && chan() == 255,
+            "catchor v2: binds at placement to the first touching wire (west, red), keeps it; output always the front; use +16, Alt + use +1 (channel 255 -> 16 -> 17)");
+    } else {
+      auto retrigger = [&] { setB(0, 3, kAir); runC(3); setB(0, 3, kRedTorch); runC(6); };
+      runC(6);
+      const CellState w0 = viewState(cw, 2, y, 3);
+      const bool autoWired = stFacing(w0) == 1 && (stAux(w0) & 7) == 0 && seen[0] && !seen[1] && !seen[2];
+      setB(2, 4, kAir); setB(2, 4, kBlueTrace); runC(3);  // a later blue trace does not rewire it
+      const bool kept = viewState(cw, 2, y, 3) == makeState(64, 1, 0, stOn(viewState(cw, 2, y, 3)));
+      setB(2, 4, kColorLamp64);
+      cs.use(cw, 2, y, 3, [](int, int, int) {}); retrigger();
+      const bool left = seen[1] && !seen[0] && !seen[2];
+      cs.use(cw, 2, y, 3, [](int, int, int) {}); retrigger();
+      const bool right = seen[2] && !seen[0] && !seen[1];
+      cs.use(cw, 2, y, 3, [](int, int, int) {});
+      const bool back = (stAux(viewState(cw, 2, y, 3)) & 3) == 0;
+      const bool unbound = true;  // 2026-10-24 (JD): sneak / Alt + use no longer clears the binding
+      cs.use(cw, 2, y, 3, [](int, int, int) {}, true);  // bound -> sneak+use steps the match (64 -> 1)
+      const bool alt = stValue(viewState(cw, 2, y, 3)) == 1 && (stAux(viewState(cw, 2, y, 3)) & 3) == 0;
+      cw.setState(2, y, 3, makeState(64, 1, 0));  // rebind directly for the redirector test below
+      check(autoWired && kept && left && right && back && unbound && alt,
+            "catchor: binds at placement to the first touching wire (west, red), keeps it; output centre -> left -> right; sneak+use clears binding, then steps match");
+    }
     // Catchor -> Redirector: replace the east lamp with a Redirector (facing east) + lamps around it.
     setB(3, 3, kRedirector, makeState(0, 1)); setB(4, 3, kColorLamp64); setB(3, 2, kColorLamp64); setB(3, 4, kColorLamp64);
     auto runR = [&](int k) { seen = {}; for (int i = 0; i < k; ++i) { cs.tick(cw, 0, 0, 100, [](int, int, int) {}); seen[0] |= lit(4, 3); seen[1] |= lit(3, 2); seen[2] |= lit(3, 4); } };
@@ -2169,6 +2388,10 @@ int runSignalSelfTest() {
       const bool rBack = stFacing(viewState(cw, 3, y, 3)) == 1;  // centre again, never west into the Catchor
       check(rc && rl && rr && rBack, "catchor -> redirector: the Catchor is its input; use cycles centre -> left -> right (never back, never up/down)");
     }
+  }
+  if (kScenesOnly) {  // 2026-12-03 (fix batch): LL_SELFTEST_SCENES_ONLY=1 diagnostic pass stops here
+    std::printf("SCENES-ONLY: signal self-test stopped after the Catchor wiring block (%d failures so far)\n", fails);
+    return fails;
   }
   {  // Wire support: placement needs a floor or a ceiling; losing both pops the wire.
     ChunkMap sw;
@@ -4034,7 +4257,9 @@ int runSignalSelfTest() {
     const D table[] = {{SimRole::cFusor, kFusor, 2, "Breakor"}, {SimRole::cFusorSum, kFusorSum, 6, "Fusor"}, {SimRole::Memor, kMemor, 8, "Memor"},
                        {SimRole::Thresholdor, kThresholdor, 1, "Thresholdor"}, {SimRole::Redirector, kRedirector, 4, "Multiplexor"},
                        {SimRole::Pulsor, kPulsor, 1, "Pulsor"},  // PlayB: the Routor keeps its own 1-tick line (ROUTOR tests)
-                       {SimRole::Latchor, kLatchor, 2, "Latchor (fast_latch)"}, {SimRole::Catchor, kCatchor, 1, "Catchor"},
+                       {SimRole::Latchor, kLatchor, 2, "Latchor (fast_latch)"},
+                       // 2026-12-03 (fix batch): flag on the Catchor v2 times itself (6-tick write window), 0 on the shared line
+                       {SimRole::Catchor, kCatchor, kSignalU8 ? 0 : 1, kSignalU8 ? "Catchor (flag on: 0 on the shared line; its own 6-tick write window)" : "Catchor"},
                        {SimRole::Keyboard, kKeyboard, 6, "Keyboard"}, {SimRole::Switch, kSwitch, 2, "Switch"}, {SimRole::cButton, kButton, 2, "Button"}};
     for (const D& d : table) {
       (void)d.r;
@@ -4351,8 +4576,9 @@ int runSignalSelfTest() {
       check(cBehaviorCatalog::get().component(kCountor) != nullptr && std::string(blockRegistry().def(kCountor).name) == "Countor" &&
                 playerUsable(blockRegistry(), kCountor),
             "COUNTOR: lithokraft:countor registered and reachable (Use / sneak+Use)");
-      check(countorCeiling(0) == kMaxSignal && countorCeiling(1) == 1 && countorCeiling(64) == kMaxSignal,
-            "COUNTOR: unpowered RIGHT (0) is ceiling 64; 1..64 are themselves");
+      // 2026-12-03 (fix batch): flag on the ceiling range is 1..kMaxSignal (255): 64 is itself, 0 is kMaxSignal.
+      check(countorCeiling(0) == kMaxSignal && countorCeiling(1) == 1 && countorCeiling(64) == 64 && countorCeiling(kMaxSignal) == kMaxSignal,
+            "COUNTOR: unpowered RIGHT (0) is ceiling kMaxSignal; 1..kMaxSignal are themselves");
       const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
       auto tickc = [&](ComponentInputs& in, CellState& st, ComponentMemory& m) {
         const ComponentStep k = c.tick(in, st, m);

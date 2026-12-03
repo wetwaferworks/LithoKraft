@@ -1,6 +1,7 @@
 #include "lithokraft/game/structures.h"
 #include <algorithm>
 #include "lithokraft/content/blocks.h"
+#include "lithokraft/content/signal_range.h"  // kSignalU8: the comparator window preloads below
 
 namespace lithokraft {
 
@@ -64,8 +65,12 @@ Spawn buildDemoCircuit(ChunkMap& w, int ox, int oz) {
   put(1, y, 17, kSwitch, makeState(0, 0, 0, true));
   for (int x = 2; x <= 20; ++x) put(x, y, 17, kRedTrace);
   put(21, y, 17, kThresholdor, makeState(0, E));
-  put(21, y, 16, kMemor, makeState(40, S, 0, true));   // LOW ref
-  put(21, y, 18, kMemor, makeState(50, N, 0, true));   // HIGH ref
+  // 2026-12-03 (8-bit Trace): a Memor preload is an old 0..64 setting stored x4 (40 -> 160, 50 -> 200), but the
+  // 19-block run decays 1 per block from 255 to 237, outside 160..200, so the lamp stayed dark. With the flag on the
+  // window is 59 / 60 (236..240) around 237; flag off it stays 40 / 50 around 46 (unchanged).
+  constexpr int kLowRef = kSignalU8 ? 59 : 40, kHighRef = kSignalU8 ? 60 : 50;
+  put(21, y, 16, kMemor, makeState(kLowRef, S, 0, true));   // LOW ref
+  put(21, y, 18, kMemor, makeState(kHighRef, N, 0, true));  // HIGH ref
   for (int x = 22; x <= 24; ++x) put(x, y, 17, kRedTrace);
   put(25, y, 17, kLamp);
 
