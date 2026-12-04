@@ -179,6 +179,14 @@ class cGameUi {
   /// out of kInventoryScale on purpose: that constant also drives the
   /// HUD hotbar (kHotbarScale).
   static constexpr float kInventoryWindowScale = 1.25f;
+  // 2026-12-04 (JD): after dropping the "Inventory" / "Hotbar" section headers, shrink the
+  // inventory-half padding and grid gaps so the 8x4 main grid (fit-box, flex) and the 18-slot
+  // hotbar (fit-width) grow into the freed height and the empty margins around them.
+  // Multiplied by the GUI scale `k` at build time (same as the literals they replace).
+  static constexpr float kInvPanelPadUnits = 6.f;    // was 10
+  static constexpr float kInvSectionGapUnits = 4.f;  // was 6
+  static constexpr float kInvMainGapUnits = 2.f;     // was 4
+  static constexpr float kInvHotbarGapUnits = 2.f;   // was 3
   /// 2026-10-25 (JD: "scale up the UI of the hotbar by twenty-five percent"): the ONE constant for
   /// the HUD hotbar (slots, icons, selection frame, key captions, gaps and the labels above it).
   /// update() caps it so the 16-slot row always fits the window width (see hotbarScaleFor).

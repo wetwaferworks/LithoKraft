@@ -537,8 +537,8 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
   right.setId("creative-inventory-half");
   right.setBackgroundColor({0.078f, 0.082f, 0.122f, 1.f});  // the mock's navy inventory panel
   right.setBorderColor({0.56f, 0.64f, 0.85f, 1.f});
-  auto& rightCol = right.add<ui::cStackPanel>(ui::Orientation::Vertical, 6 * k);
-  rightCol.setLayout(ui::Layout::fill(ui::Edges::all(10 * k)));
+  auto& rightCol = right.add<ui::cStackPanel>(ui::Orientation::Vertical, kInvSectionGapUnits * k);
+  rightCol.setLayout(ui::Layout::fill(ui::Edges::all(kInvPanelPadUnits * k)));
   auto fillSlot = [this, k](ui::cWidget& parent, int flat, const char* id, ui::Vec2 size) -> ui::cSlot& {
     ui::cSlot& slot = parent.add<ui::cSlot>(size);
     slot.setId(id);
@@ -669,7 +669,7 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     // directly above the main grid.
     auto& invHead = rightCol.add<ui::cStackPanel>(ui::Orientation::Horizontal, 6 * k);
     invHead.setId("creative-inventory-head");
-    invHead.add<ui::cLabel>("Inventory", "hud");
+    // 2026-12-03 (JD): the "Inventory" header is gone; the freed row height goes to the grid (flex). Capacity stays, right-aligned.
     auto& capSpacer = invHead.add<ui::cWidget>();
     {
       ui::Layout lay;
@@ -681,7 +681,8 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     // C9 main grid: 4 rows x 8, one fit-box grid that takes the height the Agent panel and the hotbar
     // section leave (flex), cells square and evenly spaced (one 4k gap), as large as the rect allows,
     // centred horizontally and sitting at the bottom of the rect (next to the hotbar).
-    auto& mainGrid = rightCol.add<ui::cGridPanel>(kMainCols, ui::Vec2{cell - 4 * k, cell - 4 * k}, 4 * k);
+    const float mainGap = kInvMainGapUnits * k;
+    auto& mainGrid = rightCol.add<ui::cGridPanel>(kMainCols, ui::Vec2{cell - mainGap, cell - mainGap}, mainGap);
     mainGrid.setId("creative-main-grid");
     mainGrid.setFitBox(true);
     {
@@ -692,7 +693,7 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     // Main grid widgets (flat 18..49, C9: 4 rows of 8) in layout
     // position, row-major (carrySlots_ order is fixed up from byFlat below).
     for (int i = 0; i < kMainSlots; ++i)
-      byFlat[size_t(kMainFlatBase + i)] = &fillSlot(mainGrid, kMainFlatBase + i, "creative-main", {cell - 4 * k, cell - 4 * k});
+      byFlat[size_t(kMainFlatBase + i)] = &fillSlot(mainGrid, kMainFlatBase + i, "creative-main", {cell - mainGap, cell - mainGap});
     // Accessories: INSIDE the Agent panel (the mock), 3 columns x 2
     // rows, each slot with its label under it, both anchored inside
     // their cell. The 6 jewelry slots have no storage in the current
@@ -737,7 +738,7 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
     // OUTSIDE the 16) are one fit grid: cells solved from the
     // section's width, so both hands always sit inside the row.
     auto& hotHead = rightCol.add<ui::cStackPanel>(ui::Orientation::Horizontal, 6 * k);
-    hotHead.add<ui::cLabel>("Hotbar", "hud");
+    // 2026-12-03 (JD): the "Hotbar" header is gone; the hover readout keeps the row.
     inventoryHover_ = &hotHead.add<ui::cLabel>(" ", "hud_small");
     inventoryHover_->setCentered(true);
     {
@@ -745,7 +746,7 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
       lay.flex = 1;
       inventoryHover_->setLayout(lay);
     }
-    auto& hotGrid = rightCol.add<ui::cGridPanel>(18, ui::Vec2{30 * k, 30 * k}, 3 * k);
+    auto& hotGrid = rightCol.add<ui::cGridPanel>(18, ui::Vec2{30 * k, 30 * k}, kInvHotbarGapUnits * k);  // 2026-12-04 (JD): gap from kInvHotbarGapUnits (was 3); cells still solve from the row width
     hotGrid.setId("creative-hotbar");
     hotGrid.setFitWidth(true);
     byFlat[16] = &fillSlot(hotGrid, 16, "creative-hand-l", {30 * k, 30 * k});

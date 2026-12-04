@@ -5,6 +5,7 @@
 // bus. See ui_facade.h for the architecture.
 #include "lithokraft/game/ui_widgets.h"
 #include <cmath>
+#include <cstdlib>
 
 namespace lithokraft {
 namespace ui {
@@ -771,6 +772,19 @@ bool cSlot::handleKey(const lithogui::KeyEvent& e) {
   return false;
 }
 
+float cSlot::iconZoom() {
+  static const float z = [] {
+    const char* e = std::getenv("LL_SLOT_ICON_ZOOM");
+    if (e && e[0]) {
+      char* end = nullptr;
+      const float v = std::strtof(e, &end);
+      if (end != e && v >= 0.5f && v <= 3.f) return v;
+    }
+    return kIconZoom;
+  }();
+  return z;
+}
+
 void cSlot::paint(Painter& p) const {
   const Style& st = style();
   const Rect r = fromGui(rect());
@@ -785,7 +799,15 @@ void cSlot::paint(Painter& p) const {
   }
   if (!icon_.empty()) {
     const Rect inner = r.inset(Edges::all(3.f * scale_));
-    p.image(inner, icon_, tint_);
+    const float z = iconZoom();
+    if (z == 1.f) {
+      p.image(inner, icon_, tint_);
+    } else {  // 2026-12-03 (JD): zoom about the slot centre, never past the slot interior (border + 1 px stay clear): no clipping
+      const Rect fit = r.inset(Edges::all(bw + 1.5f));  // max-fit box: the draw stays STRICTLY inside the slot
+      const float zw = std::min(inner.w * z, fit.w), zh = std::min(inner.h * z, fit.h);
+      const Rect big{r.x + (r.w - zw) * 0.5f, r.y + (r.h - zh) * 0.5f, zw, zh};
+      p.image(big, icon_, tint_);
+    }
   }
   if (!caption_.empty()) {
     // The caption's scale solves from THIS SLOT's rect, never from the

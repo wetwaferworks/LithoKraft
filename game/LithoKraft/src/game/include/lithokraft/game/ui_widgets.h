@@ -427,6 +427,15 @@ class cSlot : public cWidget {
   }
   bool selected() const { return selected_; }
   cSlot& setScale(float k) { scale_ = k; return *this; }
+  /// 2026-12-03 (JD: items must be identifiable at a glance): the ONE constant for how large the item icon
+  /// draws inside its slot, as a multiple of the old icon box (slot minus a 3 px x scale margin). 1.0 = the
+  /// old size. The icon box is capped at the slot interior minus (border + 1.5 px), so it can never clip or touch
+  /// the frame: the effective ceiling ("max-fit") is about 1.03-1.05 for the big inventory cells and ~1.1 for the
+  /// small HUD/hotbar cells; asking for more just pins it at max-fit. Nearest-neighbour as before (the HUD renderer
+  /// snaps to whole pixels).
+  /// Runtime override: LL_SLOT_ICON_ZOOM (0.5 .. 3), read once.
+  static constexpr float kIconZoom = 1.25f;
+  static float iconZoom();
   /// 2026-11-18 (JD: "stay inside the bounds of the box"): the largest share of the slot's width and
   /// height the stack count may take. Defaults keep the old fit (full width less 2 px, 60% height).
   cSlot& setCaptionFit(float wFrac, float hFrac) { capW_ = wFrac; capH_ = hFrac; return *this; }
