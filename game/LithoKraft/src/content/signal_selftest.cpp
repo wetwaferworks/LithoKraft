@@ -837,7 +837,10 @@ int runSignalSelfTest() {
     for (int x = 3; x <= 72; ++x) put(x, y, 32, kRedTrace);
     setW(1, y, 32, 23); setW(2, y, 31, 10); run(2);  // 2026-12-03 (fix batch, R2): the pulse floods the tick after the edge
     check(val(3, y, 32) == 23 && val(66, y, 32) == 23, "PULSOR RANGE: blocks 1 and 64 of the run carry the pulse");
-    check(val(67, y, 32) == 0 && val(72, y, 32) == 0, "PULSOR RANGE: block 65 (and beyond) never lights");
+    if constexpr (kSignalU8)  // 2026-12-04 (JD ruling): with 8-bit Trace the Pulsor reach stays kMaxSignal = 255 blocks (was a stale 64-block test)
+      check(val(67, y, 32) == 23 && val(72, y, 32) == 23, "PULSOR RANGE (8-bit): reach stays 255 (JD), so blocks 65 and 70 of the run carry the pulse");
+    else
+      check(val(67, y, 32) == 0 && val(72, y, 32) == 0, "PULSOR RANGE: block 65 (and beyond) never lights");
     run(2);
   }
   {  // K3 (JD 2026-10-31; z=54/53: the test map is chunks 0..3, z<64, so z=70/90 had no blocks): a Pulsor pulse floods Trace only; a Thresholdor in the line is a component that
@@ -3284,15 +3287,15 @@ int runSignalSelfTest() {
         for (bool on : {true, false}) {
           const DialorTopLook dl = dialorTopLook(makeState(v, v & 3, 0, on));
           const std::string want = v <= 16 ? "v01" : v <= 48 ? "v32" : "v64";
-          look = look && dl.value == v && want == dl.still && dl.readoutX == 76 && dl.readoutY == 57;
+          look = look && dl.value == v && want == dl.still && dl.readoutX == 68 && dl.readoutY == 48;  // 2026-12-04: CTAD-14 v2 three-digit box (was 76, 57)
         }
       const DialorTopLook d0 = dialorTopLook(makeState(0, 0, 0, false));
       check(look && d0.value == 0 && std::string(d0.still) == "v01",
             "DIALOR VISUAL (C9): every dial 0..64 drives the readout with its exact value (0 included, inhibited too); still v01 (0-16) / v32 / v64");
       int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
-      v2ReadoutFootprint(76, 57, x0, x1, z0, z1);
-      check(x0 * 8 <= 76 && x1 * 8 >= 100 && z0 * 8 <= 57 && z1 * 8 >= 71,
-            "DIALOR VISUAL: the readout quad covers the ghost-88 digit cells (128 px x76..99, y57..70)");
+      v2ReadoutFootprint(68, 48, x0, x1, z0, z1, kReadout3W, kReadout3H);  // 2026-12-04 (CloudAtlas CTAD-14 v2): was the two-digit (76, 57) 24 x 14
+      check(x0 * 8 <= 68 && x1 * 8 >= 112 && z0 * 8 <= 48 && z1 * 8 >= 76,
+            "DIALOR VISUAL: the readout quad covers the three-digit box (128 px x68..111, y48..75; CTAD-14 v2)");
       bool onTop = true;
       for (const char* m : {"dialor_v01", "dialor_v32", "dialor_v64"}) {
         const foliage::Mesh* mesh = cComponentModels::instance().find(m);

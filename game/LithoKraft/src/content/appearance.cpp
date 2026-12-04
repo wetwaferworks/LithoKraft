@@ -14,6 +14,7 @@
 #include "components/edgeor.h"  // 2026-12-02: CloudAtlas Edgeor / If-Or / Countor art
 #include "components/ifor.h"
 #include "components/countor.h"
+#include "components/latchor.h"  // 2026-12-04: Latchor set-point for the three-digit readout
 #include "components/routor.h"
 #include "components/pin_bands.h"  // Routor Via socket: same band table as the sim
 #include "lithokraft/content/foliage.h"  // Cortana 2026-10-15 2010 [GAME]
@@ -303,15 +304,16 @@ DialorTopLook dialorTopLook(CellState s) {
   // every fragment) and its origin (72, 48) was the window bezel, not the digit cells.
   // C9 2026-11-12 (JD): 0 is a dial position; 0..16 -> v01 (the pointer's lowest still; no new still).
   const int dial = stValue(s) >= 0 && stValue(s) <= kMaxSignal ? stValue(s) : 0;
-  return {dial <= 16 ? "v01" : dial <= 48 ? "v32" : "v64", dial, 76, 57};
+  // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the readout is the three-digit 44 x 28 box at 128 px (68, 48); was (76, 57).
+  return {dial <= 16 ? "v01" : dial <= 48 ? "v32" : "v64", dial, 68, 48};
 }
 const char* bitorStillOf(CellState s) {
   static constexpr const char* kStill[4] = {"and", "or", "xor", "nor"};
   return kStill[(stAux(s) >> 1) & 3];
 }
-void v2ReadoutFootprint(int roX, int roY, int& x0, int& x1, int& z0, int& z1) {
-  // Window footprint in 1/16 (128-space px / 8; image row = local z).
-  x0 = roX / 8; x1 = (roX + 24 + 7) / 8; z0 = roY / 8; z1 = (roY + 14 + 7) / 8;
+void v2ReadoutFootprint(int roX, int roY, int& x0, int& x1, int& z0, int& z1, int w, int h) {
+  // Window footprint in 1/16 (128-space px / 8; image row = local z). 2026-12-04: box size w x h (three-digit 44 x 28).
+  x0 = roX / 8; x1 = (roX + w + 7) / 8; z0 = roY / 8; z1 = (roY + h + 7) / 8;
 }
 namespace {
 // 2026-11-04 (JD, CloudAtlas components-v2): the v2 voxel models (assets/models/components) with
@@ -324,11 +326,28 @@ struct V2Look {
   std::string model;            // model asset name
   const char* state = nullptr;  // texture state tag (nullptr = none)
   const char* state0 = nullptr; // default state (textures that exist only there)
-  int roX = -1, roY = -1;       // readout tens-digit origin, 128 space (-1 = none)
-  int roW = 24, roH = 14;       // readout window size in 128 space (Catchor family 24 x 14; Countor 48 x 28)
+  int roX = -1, roY = -1;       // two-digit readout tens-digit origin, 128 space (-1 = none): packs without readout3 masks
+  int roW = 24, roH = 14;       // two-digit readout window size in 128 space (Catchor family 24 x 14; Countor 48 x 28)
   int value = 0; bool lit = false;
+  // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the three-digit readout, digit box origin in 128 space (-1 = none), box
+  // kReadout3W x kReadout3H, mask <tex>_v2_readout3_mask, value 0..255 (the level the block shows: with 8-bit Trace
+  // the plane byte or the set-point level, otherwise the 0..64 value, as before).
+  int r3X = -1, r3Y = -1;
+  int value3 = 0;
   int turns = -1;               // quarter turns (-1 = the cell facing)
 };
+// 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the value a three-digit readout shows. With 8-bit Trace on, the cell
+// value holds only the 0..64 palette shade, and the exact level the component published is the plane byte
+// (CustomBlock::signalLevel, remeshed on change by publishCompLevel). Off: the cell value, exactly as before.
+int shownLevel3(const CustomBlock& cell) {
+  if constexpr (kSignalU8) return int(cell.signalLevel());
+  else return stValue(cell.state);
+}
+// Breakor trip point: the set-point level (x4 on, 64 -> 255); 0 = the maximum, as the sim reads it (cFusor).
+int breakorLevel3(CellState s) {
+  const int set = std::min<int>(stValue(s), kSetPointMax);
+  return set > 0 ? lkSetPointLevel(set) : int(kMaxSignal);
+}
 bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
   const SimRole r = roleOf(def);
   const CellState s = cell.state;
@@ -338,7 +357,8 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
   };
   switch (r) {
     case SimRole::cFusor: set("breakor", "breakor", (stAux(s) & 1) ? "tripped" : "closed", "closed");
-      L.roX = 28; L.roY = 57; L.value = stValue(s) > 0 ? stValue(s) : 64; L.lit = true; break;  // trip point 1..64
+      L.roX = 28; L.roY = 57; L.value = stValue(s) > 0 ? stValue(s) : 64; L.lit = true;  // trip point 1..64
+      L.r3X = 24; L.r3Y = 48; L.value3 = breakorLevel3(s); break;
     case SimRole::Dividor: set("dividor", "dividor", nullptr, nullptr); break;  // 2026-11-05 (JD): CloudAtlas v2 Dividor (no readout)
     case SimRole::Watchor: set("watchor", "watchor", nullptr, nullptr); break;  // B9 2026-11-12 (JD): row B eye cube (no readout in the pack)
     // C9 2026-11-12 (JD 6:39 AM ET): Bitor row B, one approved still per op in force (and / or / xor / nor;
@@ -359,13 +379,17 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       // B9 2026-11-11: shared with the selftest (dialorTopLook); readout at the ghost-88 digit cells.
       const DialorTopLook dl = dialorTopLook(s);
       set("dialor", "dialor", dl.still, "v01");
-      L.roX = dl.readoutX; L.roY = dl.readoutY; L.value = dl.value; L.lit = true;  // FLAG (6): readout keeps showing the set value when inhibited
+      L.roX = 76; L.roY = 57; L.value = dl.value; L.lit = true;  // FLAG (6): readout keeps showing the set value when inhibited
+      L.r3X = dl.readoutX; L.r3Y = dl.readoutY; L.value3 = lkSetPointLevel(dl.value);  // 8-bit Trace: the dial's level (x4, 64 -> 255)
       break;
     }
-    case SimRole::cFusorSum: set("fusor_sum", "fusor_sum", nullptr, nullptr); L.roX = 52; L.roY = 41; L.value = stValue(s); L.lit = on; break;
-    case SimRole::Memor: set("memor", "memor", "idle", "idle"); L.roX = 52; L.roY = 61; L.value = stValue(s); L.lit = stValue(s) > 0; break;
+    case SimRole::cFusorSum: set("fusor_sum", "fusor_sum", nullptr, nullptr); L.roX = 52; L.roY = 41; L.value = stValue(s); L.lit = on;
+      L.r3X = 40; L.r3Y = 36; L.value3 = shownLevel3(cell); break;
+    case SimRole::Memor: set("memor", "memor", "idle", "idle"); L.roX = 52; L.roY = 61; L.value = stValue(s); L.lit = stValue(s) > 0;
+      L.r3X = 40; L.r3Y = 52; L.value3 = shownLevel3(cell); break;
     case SimRole::Thresholdor: set("thresholdor", "thresholdor", (stAux(s) & 1) ? "subtract" : "compare", "compare");
-      L.roX = 52; L.roY = 49; L.value = stValue(s); L.lit = on; break;
+      L.roX = 52; L.roY = 49; L.value = stValue(s); L.lit = on;
+      L.r3X = 40; L.r3Y = 40; L.value3 = shownLevel3(cell); break;
     case SimRole::Redirector:
       if (cell.id == kRedirectorSelect) {  // PlayB: Routor, CloudAtlas routor_modeN art (textures routor_modeN_<face>_base)
         static constexpr const char* kMode[3] = {"routor_mode1", "routor_mode2", "routor_mode3"};
@@ -395,13 +419,16 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       set("countor", "countor", kS[int(components::cCountor::clampMode(s)) * 2 + int(components::cCountor::countDown(s))], "wrap_up");
       L.roX = 40; L.roY = 48; L.roW = 48; L.roH = 28;  // CloudAtlas digit window, 128 space (mask segments x40-87, y48-75)
       L.value = stValue(s); L.lit = true;
+      L.r3X = 40; L.r3Y = 48; L.value3 = shownLevel3(cell);  // 2026-12-04: three-digit model (13 x 9 window), the published count
       break;
     }
     case SimRole::Latchor: set("fast_latch", "latchor", on ? "on" : "off", "off");
       L.model = std::string("latchor_") + (on ? "on" : "off");
-      L.roX = 52; L.roY = 37; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : kMaxSignal; L.lit = on; break;
+      L.roX = 52; L.roY = 37; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : kMaxSignal; L.lit = on;
+      L.r3X = 40; L.r3Y = 36; L.value3 = lkSetPointLevel(components::cLatchor::configured(s)); break;  // 8-bit Trace: the set-point level
     case SimRole::Randor: set("randor", "randor", on ? "rolling" : "idle", "idle");
-      L.roX = 52; L.roY = 57; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : 1; L.lit = true; break;
+      L.roX = 52; L.roY = 57; L.value = stValue(s) > 0 && stValue(s) <= kMaxSignal ? stValue(s) : 1; L.lit = true;
+      L.r3X = 40; L.r3Y = 48; L.value3 = std::max(1, shownLevel3(cell)); break;  // range N (1 when unset, as before)
     case SimRole::Catchor:
       if constexpr (kSignalU8) {
         // 2026-12-03 (CloudAtlas Catchor v2, sample-and-hold): four looks from the state (aux bits 0-1 = phase, on = a value is held):
@@ -411,6 +438,7 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
         set("catchor2", "catchor2", ph == 2 ? "firing" : ph == 1 ? "sampling" : on ? "holding" : "idle", "idle");
       } else {
         set("catchor", "catchor", on ? "firing" : "idle", "idle"); L.roX = 52; L.roY = 53; L.value = stValue(s); L.lit = on;
+        L.r3X = 40; L.r3Y = 44; L.value3 = stValue(s);  // 2026-12-04: shipped face, three-digit match value (flag off only)
       }
       break;
     case SimRole::Keyboard: set("keyboard", "keyboard", "idle", "idle"); break;
@@ -475,7 +503,24 @@ bool meshComponentV2(const CustomBlock& cell, const BlockDef& def, MeshWriter& o
     if (roleOf(def) == SimRole::Bitor) tintOn = q.face == 4 ? (stAux(cell.state) & 1) != 0 : (q.face == 0 || q.face == 1) ? false : on;
     out.face(cell, rq.face, l, h, fm, machineTintLook(cell, fm, tintOn), (q.face == 2 || q.face == 3) ? facing : 0);
   }
-  if (L.roX >= 0) {
+  // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the three-digit readout (kShadeReadout3, value 0..255 in the value byte, the lit
+  // flag in FaceLook::fine bit 0) over the 44 x 28 digit box. A pack without the readout3 mask (pack_16) keeps the
+  // two-digit overlay below.
+  const FaceMaterial* mask3 = L.r3X >= 0 ? cell.materials.named(std::string(def.tex) + "_v2_readout3_mask") : nullptr;
+  if (mask3) {
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    v2ReadoutFootprint(L.r3X, L.r3Y, x0, x1, z0, z1, kReadout3W, kReadout3H);
+    const int top = cComponentModels::topAt(*mesh, (x0 + x1) / 2, (z0 + z1) / 2);
+    if (top >= 0 && top < 16) {
+      foliage::Quad q{};
+      q.lo[0] = int16_t(x0); q.hi[0] = int16_t(x1); q.lo[1] = int16_t(top); q.hi[1] = int16_t(top + 1);
+      q.lo[2] = int16_t(z0); q.hi[2] = int16_t(z1); q.face = 2;
+      const foliage::Quad rq = foliage::rotated(q, facing);
+      const int l[3] = {rq.lo[0], rq.lo[1], rq.lo[2]}, h[3] = {rq.hi[0], rq.hi[1], rq.hi[2]};
+      out.face(cell, 2, l, h, *mask3, readout3Look(L.value3, L.lit), facing);
+    }
+  }
+  if (!mask3 && L.roX >= 0) {
     const FaceMaterial* mask = cell.materials.named(std::string(def.tex) + "_v2_readout_mask");
     if (mask) {
       // Window footprint in 1/16 (128-space px / 8; image row = local z), one texel above the model top there.

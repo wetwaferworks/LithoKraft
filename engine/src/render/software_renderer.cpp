@@ -21,6 +21,7 @@
 #include "litholattice/core/bitops.h"
 #include "font_data.h"  // Cortana 2026-10-15 1610: Debug Overlay strip glyphs
 #include "litholattice/render/model_dither.h"
+#include "litholattice/render/readout_decode.h"  // 2026-12-04: readout mask decode (MODE_READOUT / MODE_READOUT3 mirror)
 #include "litholattice/render/software_aa.h"
 #include "litholattice/render/software_ascii.h"
 #include "litholattice/render/software_shaders.h"
@@ -236,6 +237,7 @@ static thread_local bool tlCullBack = false;
 // opaque), and strip modes tint the gray mask through the r3 power ramps.
 static thread_local uint8_t tlQuadMode = 0;
 static thread_local uint8_t tlQuadValue = 0;
+static thread_local uint8_t tlQuadFine = 0;  // 2026-12-04: vertex mode bits 6..7 (kShadeReadout3: bit 0 = lit)
 // Cortana 2026-10-15 1755 [ENGINE]: blended chunk pass filter for renderMesh's per-pixel
 // path: -1 every quad, 0 opaque quads only, 1 kShadeAlphaBlend quads only.
 static thread_local int8_t tlBlendPass = -1;
@@ -978,7 +980,7 @@ static void transformVertex(const PackedVertex& v, const float* mvp,
   float x = v.x / 16.0f, y = v.y / 16.0f, z = v.z / 16.0f;
   // PlayI: LED readout/digits sit 1-2 px above model top (modes 15/19/20/21, +Y face).
   const uint8_t sm = uint8_t(v.mode & kShadeModeMask);
-  if ((sm == kShadeReadout || sm == kShadeDigits || sm == kShadeDigitsRep || sm == kShadeDigitsRnd)
+  if ((sm == kShadeReadout || sm == kShadeDigits || sm == kShadeDigitsRep || sm == kShadeDigitsRnd || sm == kShadeReadout3)
       && (v.faceAo & 7) == 2)
     y -= 3.0f / 64.0f;
   // MVP transform (column-major 4x4)
@@ -1364,6 +1366,30 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
     }
     return out;
   };
+  // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): seven-segment readouts, the CPU mirror of chunk_shading.glsl MODE_READOUT
+  // (two digits 0..99) and MODE_READOUT3 (three digits 000..255, leading zeros lit). The quad's layer IS the segment
+  // mask (readout_decode.h): texels that are not a lit segment are discarded; lit ones draw the shared readout purple
+  // with emissive 0.9 (same light mix as memorShade). Before this the software path drew the raw mask image.
+  auto readoutLit = [](const FragmentInput& f) -> bool {
+    if (!f.texData || f.varyings.layer >= f.texLayers) return false;
+    const uint32_t tx = uint32_t(swTile(f.varyings.u) * f.texScale) & f.texMask, ty = uint32_t(swTile(f.varyings.v) * f.texScale) & f.texMask;
+    const uint32_t mk = f.texData[size_t(f.varyings.layer) * f.texArea + swTexelIndex(f, tx, ty)];
+    const int r = int((mk >> 16) & 0xFF), g = int((mk >> 8) & 0xFF), b = int(mk & 0xFF);
+    return tlQuadMode == kShadeReadout3 ? readout3TexelLit(r, g, b, int(tlQuadValue)) : readout2TexelLit(r, g, int(tlQuadValue & 127));
+  };
+  auto readoutShade = [](const FragmentInput& f, uint32_t shaded) -> uint32_t {
+    const uint32_t tx = uint32_t(swTile(f.varyings.u) * f.texScale) & f.texMask, ty = uint32_t(swTile(f.varyings.v) * f.texScale) & f.texMask;
+    const uint32_t t = f.texData[size_t(f.varyings.layer) * f.texArea + swTexelIndex(f, tx, ty)];
+    const float tl = float(std::max({(t >> 16) & 0xFFu, (t >> 8) & 0xFFu, t & 0xFFu})) / 255.f;
+    const float sl = float(std::max({(shaded >> 16) & 0xFFu, (shaded >> 8) & 0xFFu, shaded & 0xFFu})) / 255.f;
+    const float light = tl > 0.f ? std::min(1.f, sl / tl) : 1.f;
+    uint32_t out = 0xFF000000u;
+    for (int sh = 16; sh >= 0; sh -= 8) {
+      const float o = float((kReadoutPurple >> sh) & 0xFF) / 255.f, lit = o * light, val = lit + (o - lit) * kReadoutEmissive;
+      out |= uint32_t(std::clamp(val, 0.f, 1.f) * 255.f + 0.5f) << sh;
+    }
+    return out;
+  };
   const bool fx = groundFx && groundFx_.active();
   // Cortana 2026-10-15 1320: the pulse emissive is a pure function of the
   // fragment's CHUNK (sin + pow per pixel before); memoize the last chunk.
@@ -1450,6 +1476,7 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
                  tlQuadMode != kShadeCutout && tlQuadMode != kShadeAlphaBlend && tlQuadMode != kShadeLeaf && tlQuadMode != kShadeTraceTint &&
                  (tlQuadMode < kShadePalette16 || tlQuadMode > kShadePalette64) &&
                  tlQuadMode != kShadePalette128 && tlQuadMode != kShadePalette256 &&
+                 tlQuadMode != kShadeReadout && tlQuadMode != kShadeReadout3 &&  // 2026-12-04: readout masks decode per texel
                  fin.texData && s0->layer < fin.texLayers;
     // Argon point 3 (2026-10-18): AO tris no longer excluded â€” the span kernels
     // interpolate AO with the scalar loop's exact op order and apply its
@@ -1626,7 +1653,10 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
             texel = fin.texData[fin.varyings.layer * fin.texArea + swTexelIndex(fin, tx, ty)];
             if ((texel >> 24) < 128u) continue;  // discard: no colour, no depth write
           }
+          const bool readoutQuad = tlQuadMode == kShadeReadout || tlQuadMode == kShadeReadout3;
+          if (readoutQuad && !readoutLit(fin)) continue;  // 2026-12-04: not a lit segment: discard (no colour, no depth write)
           uint32_t color = shader(fin);
+          if (readoutQuad) color = readoutShade(fin, color);
           if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
           else if (baked && wireU8_ != 0 && (tlQuadValue & 127) == 0) color = unlitWireHue(color, tlQuadMode == kShadeStripTint1);  // 2026-12-03 (JD): faint colour hue when unpowered
           else if ((tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) ||
@@ -1759,7 +1789,7 @@ static void varyingsFromPackedVertex(const PackedVertex& v, ShaderVaryings& s) {
   // PlayI: keep world-Y lighting consistent with the readout drop in transformVertex.
   {
     const uint8_t sm = uint8_t(v.mode & kShadeModeMask);
-    if ((sm == kShadeReadout || sm == kShadeDigits || sm == kShadeDigitsRep || sm == kShadeDigitsRnd)
+    if ((sm == kShadeReadout || sm == kShadeDigits || sm == kShadeDigitsRep || sm == kShadeDigitsRnd || sm == kShadeReadout3)
         && (v.faceAo & 7) == 2)
       s.wy -= 3.0f / 64.0f;
   }
@@ -1936,7 +1966,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
         sc[k][3] = out[k].c[3];
       }
       const bool cfx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
-      tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
+      tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6);  // Cortana 2026-10-15 1350
       for (int k = 1; k + 1 < outN; ++k)
         rasterizeTriangleShaded(sc[0], sc[k], sc[k + 1], &out[0].s, &out[k].s, &out[k + 1].s, shader, cfx);
       continue;
@@ -1975,7 +2005,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
     // baked params renderFrame supplied (direct renderMesh callers leave
     // groundFx_ zeroed, so their frames are unchanged).
     const bool fx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
-    tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value;  // Cortana 2026-10-15 1350
+    tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6);  // Cortana 2026-10-15 1350
     if (swP2(kP2Quad)) {  // Ginny (Argon) Pass 2 step 1: one setup + one row walk per quad
       const float* tv[2][3] = {{&screen[i*4], &screen[(i+1)*4], &screen[(i+2)*4]},
                                {&screen[i*4], &screen[(i+2)*4], &screen[(i+3)*4]}};
@@ -1988,7 +2018,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
     rasterizeTriangleShaded(&screen[i*4], &screen[(i+2)*4], &screen[(i+3)*4],
                             &sv[0], &sv[2], &sv[3], shader, fx);
   }
-  tlQuadMode = 0; tlQuadValue = 0;  // Cortana 2026-10-15 1350: entity/PBR passes shade plain
+  tlQuadMode = 0; tlQuadValue = 0; tlQuadFine = 0;  // Cortana 2026-10-15 1350: entity/PBR passes shade plain
 }
 
 void cSoftwareRenderer::renderEntityVerts(const float* viewProj) {

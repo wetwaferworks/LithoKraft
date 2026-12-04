@@ -1476,7 +1476,7 @@ class cGL33Renderer final : public IRenderer {
       for (int i = 0; i < 4; ++i) {
         float wx = float(v[i].x) / 16.f + mn.x, wy = float(v[i].y) / 16.f + mn.y, wz = float(v[i].z) / 16.f + mn.z;
         const int mode = v[i].mode & 63;
-        if ((mode == 15 || mode == 19 || mode == 20 || mode == 21) && (v[i].faceAo & 7) == 2) wy -= 3.f / 64.f;
+        if ((mode == 15 || mode == 19 || mode == 20 || mode == 21 || mode == 24) && (v[i].faceAo & 7) == 2) wy -= 3.f / 64.f;  // 24 = kShadeReadout3
         const float cx = vp.m[0] * wx + vp.m[4] * wy + vp.m[8] * wz + vp.m[12];
         const float cy = vp.m[1] * wx + vp.m[5] * wy + vp.m[9] * wz + vp.m[13];
         const float cw = vp.m[3] * wx + vp.m[7] * wy + vp.m[11] * wz + vp.m[15];

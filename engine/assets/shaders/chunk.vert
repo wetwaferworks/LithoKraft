@@ -41,8 +41,8 @@ void main() {
   // Readout drop (JD 2026-11-16): value readouts are meshed one 1/16 step above the model top.
   // Drop their +Y faces 3/64 so they sit 1/64 above it (2 px at 128), the same as the software
   // renderer's transformVertex and world-Y lighting. Modes: 15 = kShadeReadout, 19/20/21 =
-  // kShadeDigits/Rep/Rnd. Applied to vWorld before uVP, so position and lighting both move.
+  // kShadeDigits/Rep/Rnd, 24 = kShadeReadout3 (2026-12-04). Applied to vWorld before uVP, so position and lighting both move.
   // Must match vk/chunk_vert_body.glsl exactly. Render only: meshes and hashes are unchanged.
-  if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
+  if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21 || vMode == 24) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
   gl_Position = uVP * vec4(vWorld, 1.0);
 }

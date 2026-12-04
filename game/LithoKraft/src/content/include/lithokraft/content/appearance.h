@@ -43,8 +43,8 @@ int pickShapeBoxes(const litholattice::ChunkMap& w, const litholattice::cBlockRe
 /// B9 (JD 2026-11-11 A9 playtest, "strength does not render"): the DIALOR top-face strength
 /// visual for a cell state, pure so the selftest can pin it. `still` = concept C pointer still
 /// (v01 / v32 / v64: the pack ships only those three); `value` = the exact dial 1..64 drawn by
-/// the two-digit readout; readoutX/Y = the readout tens-digit origin in 128 texture space (the
-/// ghost-88 cells of dialor_top_*_base: x76..99, y57..70).
+/// the readout; readoutX/Y = the readout digit-box origin in 128 texture space (2026-12-04, CloudAtlas
+/// CTAD-14 v2: the three-digit 44 x 28 box at x68..111, y48..75; was the two-digit x76..99, y57..70).
 /// C9 2026-11-12 (JD): the dial runs 0..64; value 0 draws "0" (the ones digit) on the v01 still.
 struct DialorTopLook { const char* still; int value; int readoutX, readoutY; };
 DialorTopLook dialorTopLook(CellState s);
@@ -52,8 +52,20 @@ DialorTopLook dialorTopLook(CellState s);
 /// "nor" = the approved row B stills), from the op in force (aux bits 1-2).
 const char* bitorStillOf(CellState s);
 /// A v2 readout window's footprint on the model top, in 1/16 block, for a 128-space origin
-/// (24 x 14 px digits pair, rounded out to whole 1/16 cells).
-void v2ReadoutFootprint(int roX, int roY, int& x0, int& x1, int& z0, int& z1);
+/// (w x h px digit box, rounded out to whole 1/16 cells; two digits 24 x 14, three digits 44 x 28).
+void v2ReadoutFootprint(int roX, int roY, int& x0, int& x1, int& z0, int& z1, int w = 24, int h = 14);
+/// 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the three-digit readout digit box in 128 px (11 x 7 cells), the same
+/// for all nine components (Dialor, Thresholdor, Latchor, Randor, Memor, Catchor, Breakor, Fusor Sum, Countor).
+inline constexpr int kReadout3W = 44, kReadout3H = 28;
+/// The overlay look of a three-digit readout: kShadeReadout3, value 0..255 in the value byte, the lit flag in
+/// FaceLook::fine bit 0 (vertex mode bit 6, so the value keeps all eight bits).
+inline FaceLook readout3Look(int value, bool lit) {
+  FaceLook l;
+  l.mode = kShadeReadout3;
+  l.value = uint8_t(value < 0 ? 0 : value > 255 ? 255 : value);
+  l.fine = lit ? uint8_t(1) : uint8_t(0);
+  return l;
+}
 
 /// B9 2026-11-12 (JD Via B, lattice cage + 90-degree auto-elbows). The look of a via cell, derived
 /// from its neighbours each mesh (nothing stored: same ids, same state, sim untouched). Arms are the

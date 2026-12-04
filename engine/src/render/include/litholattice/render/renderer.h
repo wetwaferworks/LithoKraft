@@ -75,11 +75,15 @@ enum ShadeMode : uint8_t {
   kShadeDigitsRnd,    // 2026-10-31 (JD): same, Randor readout box (range N, 128-space x53 y57)
   kShadePalette128,   // 2026-12-04 (JD): RGB128 colour lamp, value = LUT index 0..127 (no wrap); tier slot 3
   kShadePalette256,   // 2026-12-04 (JD): RGB256 colour lamp, value = LUT index 0..255 (no wrap); tier slot 4
+  kShadeReadout3,     // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): three-digit readout overlay 000..255, layer = v2 readout3
+                      // mask (R = tens / ones ids x16, B = hundreds ids x16, G = coverage), value = 0..255, FaceLook::fine
+                      // bit 0 (vertex mode bit 6) = lit; leading zeros drawn (readout_decode.h)
                       // Appended last: existing modes keep their values.
 };
 // The low 6 bits of PackedVertex::mode are the ShadeMode; the top two bits are unused since
 // the foliage near/far LOD tags were removed (2026-11-17).
 inline constexpr uint8_t kShadeModeMask = 0x3F;
+static_assert(kShadeReadout3 == 24 && kShadeReadout == 15, "readout modes mirror MODE_READOUT / MODE_READOUT3 (chunk_shading.glsl) and the vertex drop lists");
 }  // namespace litholattice
 
 #include "litholattice/render/pbr_lights.h"  // AnalyticLight for FrameParams::pbrLights

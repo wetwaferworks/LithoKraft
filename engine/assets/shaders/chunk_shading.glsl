@@ -14,6 +14,7 @@ const int MODE_GROUND_PULSE = 16;  // mirror kShadeGroundPulse (renderer.h)
 const int MODE_LEAF = 17;
 const int MODE_DIGITS = 19, MODE_DIGITS_REP = 20, MODE_DIGITS_RND = 21;  // mirror kShadeDigits / kShadeDigitsRep (2026-10-31)
 const int MODE_LAMP128 = 22, MODE_LAMP256 = 23;  // mirror kShadePalette128 / kShadePalette256 (2026-12-04 RGB128 / RGB256)
+const int MODE_READOUT3 = 24;  // mirror kShadeReadout3 (2026-12-04, CloudAtlas CTAD-14 v2 three-digit readouts)
 // B9 2026-11-12 (JD rule 11 Nov 10:42 PM): ONE shared, deeper, more readable, SOLID purple for every
 // component text / LED readout (MODE_READOUT: Catchor, Thresholdor, Dialor, Breakor, Fusor Sum, Memor,
 // Latchor, Randor; MODE_DIGITS*: Latchor / Repeator / Randor; MODE_CELLS: Memor). JD violet #A970FF
@@ -445,6 +446,21 @@ void main() {
     if (!on || m.g < 0.5) discard;
     // 2026-10-26 (JD approved palette) was lit = Glow #8B65DD, unlit = Deep #1D165A (flashed with the on bit).
     // B9 2026-11-12 (JD): solid READOUT_PURPLE whatever the on bit.
+    base = READOUT_PURPLE;
+    emissive = READOUT_EMISSIVE;
+    readoutPx = true;
+  } else if (vMode == MODE_READOUT3) {                                   // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): three-digit readout 000..255
+    // Mask (v2 readout3): G = coverage, R = 16 x (1..7) tens a..g / 16 x (8..14) ones a..g, B = 16 x (1..7) hundreds a..g.
+    // Value = the full byte (vVal & 255); the lit flag rides in vVal bit 8 (vertex mode bit 6) and, like every readout, does
+    // not change the colour. Leading zeros are lit (007, 064, 255). CPU mirror: readout_decode.h readout3TexelLit.
+    const int SEG3[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);
+    vec4 m = mask(vLayer, uvW);
+    int sr = int(floor(m.r * 255.0 / 16.0 + 0.5)), sb = int(floor(m.b * 255.0 / 16.0 + 0.5));
+    int v3 = vVal & 255;
+    int d3 = 0, b3 = -1;
+    if (sr >= 1 && sr <= 14) { bool ones3 = sr >= 8; d3 = ones3 ? v3 % 10 : (v3 / 10) % 10; b3 = ones3 ? sr - 8 : sr - 1; }
+    else if (sb >= 1 && sb <= 7) { d3 = (v3 / 100) % 10; b3 = sb - 1; }
+    if (m.g < 0.5 || b3 < 0 || ((SEG3[d3] >> b3) & 1) == 0) discard;
     base = READOUT_PURPLE;
     emissive = READOUT_EMISSIVE;
     readoutPx = true;

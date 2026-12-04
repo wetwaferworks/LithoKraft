@@ -88,6 +88,10 @@
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength, lkLampLevel
 #include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256
 #include "litholattice/crypto/sha256.h"  // 2026-12-04 lamp LUT hashes
+#include "litholattice/render/readout_decode.h"  // 2026-12-04 CTAD-14 v2 three-digit readouts
+#include "litholattice/assets/image.h"
+#include "lithokraft/content/signal_plane.h"  // lkSetPointLevel (readout3 mesh checks)
+#include "lithokraft/content/component_models.h"
 #include "lithokraft/content/signal_world.h"         // t46u 6b-3b: tick-side signal init test
 #include "lithokraft/game/tick_signal_posts.h"       // t46u 6b-3b
 #include "litholattice/core/gate_lock.h"
@@ -2031,6 +2035,253 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
           if (v.layerIndex() == arm->layer) { mnY = std::min(mnY, int(v.y)); mxY = std::max(mxY, int(v.y)); }
       check(ok && arm && mxY >= 0 && mnY == 16 && mxY == 16 + 3,
             "appearance: port risers stand on the wire's seat (real materials, flat component span)");
+    }
+    {  // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): three-digit readouts 000..255 on nine components.
+       // (a) pinned SHA-256 of the hand-off (readout3 masks at 128 px, the 23 imported models; CloudAtlas manifest.json);
+       // (b) every readout3 mask at 128 / 64 / 32 px: ids valid, all 21 segments present, nothing outside the 44 x 28 box,
+       //     and every value 000..255 decodes back exactly through readout3TexelLit (the shader / software rule);
+       // (c) every pack (128 / 64 / 32) binds <tex>_v2_readout3_mask; (d) the mesher emits one kShadeReadout3 quad per
+       //     component with the right mask layer, value byte, lit bit and a 44 x 28 footprint on the model top
+       //     (8-bit Trace: the plane byte / set-point level); (e) the software renderer draws the readout as purple
+       //     segments that change with the value; (f) the GLSL / vertex-drop / software mirrors carry mode 24.
+      namespace fs = std::filesystem;
+      auto hexSha = [](const std::string& bytes) {
+        const auto h = litholattice::crypto::sha256(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+        static const char* k = "0123456789abcdef";
+        std::string s;
+        for (uint8_t x : h) { s += k[x >> 4]; s += k[x & 15]; }
+        return s;
+      };
+      auto slurpBin = [](const fs::path& q) { std::ifstream in(q, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
+      const fs::path packsRoot = packDirs.empty() ? fs::path() : fs::path(packDirs.back()).parent_path();  // .../assets/packs
+      const fs::path modelsRoot = packsRoot.parent_path() / "models" / "components";
+      struct R3 { const char* tex; int ox, oy; const char* sha128; };
+      static const R3 kR3[] = {
+          {"breakor", 24, 48, "2b8e54562227fc32c732136d539537596d481189045360c7240ae315aa8de00d"},
+          {"catchor", 40, 44, "20d69e4f8ae764061b22e0b9be0436b312d300a89ef6810a7186912a0f7bb31d"},
+          {"countor", 40, 48, "5532b0acaa1f55eaaab9a537eb86ab6edc9ef002d34a05b6bc49ea1a90728ccd"},
+          {"dialor", 68, 48, "927f3a7238928aa1639a3fde1d65569e227f88d25ecc3aa56d28efaf8715eed6"},
+          {"fast_latch", 40, 36, "1a4c9c681f7609945391e29bbf37d8c6d4eac013cc9682cf5981e35882105b28"},
+          {"fusor_sum", 40, 36, "1a4c9c681f7609945391e29bbf37d8c6d4eac013cc9682cf5981e35882105b28"},
+          {"memor", 40, 52, "0483ef7707fd7a6497dd7efc1e556dc6edb040b3fd9f28de6facb0641c4ee58a"},
+          {"randor", 40, 48, "5532b0acaa1f55eaaab9a537eb86ab6edc9ef002d34a05b6bc49ea1a90728ccd"},
+          {"thresholdor", 40, 40, "3a1f3f6ccd064476846e99cc41fc09c47a3dbc4b25c7d782010540c7e4e8361f"},
+          {"catchor2", 44, 44, "f58dd056199c1b2530615f1f9f91f6f05a80b00d2753011b3883946b79ab6616"},  // aligned Catchor v2 (not drawn yet)
+      };
+      auto maskRel = [](const R3& r) {
+        const std::string t(r.tex);
+        return t == "catchor2" ? std::string("textures/masks/catchor2_readout3_mask.png")
+                               : "textures/blocks/" + t + "/" + t + "_v2_readout3_mask.png";
+      };
+      static const char* const kModelSha[][2] = {
+          {"breakor_closed", "e8ab6362dbfa98fcade541f93e2f0a40b96083c3bc2130eafc8d98b712c24e98"},
+          {"breakor_tripped", "05d3ca312885c7ba52cc377fd4596537df4e718728560554d930093295d79ec3"},
+          {"catchor_firing", "899cdec2548beaa0ce9da877e41364017bc0f0d6309bd1cc6fa86cc232b0caa2"},
+          {"catchor_idle", "2cef76a13299dd711f4a2ec30067a7b4d82cbbfee252275f5adbfc93d080f0da"},
+          {"countor_clamp_down", "4e4dced0a5eeee16b01427f0eb18b6e8b1183de12a5c589b59a01287d0e9db56"},
+          {"countor_clamp_up", "114c31c6e0182ab5f07aa20a86f09293f332447de1fa7a5a0f2c3612cb52ed4a"},
+          {"countor_wrap_down", "895006651323f8b07c04bf934f9731b4763c136afc9c05c3d9bd7119f6625187"},
+          {"countor_wrap_up", "727359a079c7ede5a87c692eb3de4cdfa53e53561b8c923fbc67d843439b0581"},
+          {"dialor_v01", "81480f05fe93af6c427a1685e2aa2769a0df34eb2a82eb3e114728c608f0b8d8"},
+          {"dialor_v32", "5c6be78fc80e694cc84017c14dc4fa9cc2df79ae7b4a9dad031532814c17ba53"},
+          {"dialor_v64", "6a6cf7cac820ed9da2f7b82c49a0ec16451fe77cacb11d6572d5a78c4d477fbd"},
+          {"fusor_sum", "4f752be0788269fc68aa7074eb99ed18c3284cb1ddf74d1fb92c523db15ad076"},
+          {"latchor_off", "67bef911309fc317af8b5edc36aa123541ce6b84eef2449dde8ebbbd08a8c614"},
+          {"latchor_on", "4cd4ef266900651fd98749d940b96641f1f146d7a2acdcd18684b98b657a45bd"},
+          {"memor_idle", "af5113d30b970794ee70cc622a8fae50d467827cb61b7d05216d44e8a92e5ef3"},
+          {"randor_idle", "981a7d1cf2ad533c2971061865b1443308da63d69daf4257ed305ca805d54d89"},
+          {"randor_rolling", "9375670be6dd2d30914f2e0ad7e653ff1e8de7d4a8cb7d90f70a491f263d857b"},
+          {"thresholdor_compare", "bb0fe066e26762ae3e8e62b17b25af4601219025630bbf6f8a58dff406a1799c"},
+          {"thresholdor_subtract", "9800c2ee7819c398d3f62fd5b3f3e2a283878dadd4967b960815dfb0c7c775eb"},
+          {"catchor2_idle", "a677966a95340bf2fdc330d0f48044f21dcb02cec2ca6dc393c125e4c4006508"},
+          {"catchor2_sampling", "7e3a9b9e801da5920afcc57d92f7308a9febceafa891678fd4c6b9d6e9844c77"},
+          {"catchor2_holding", "865c077472ed86667e4cfc8ef75641c0e24e52874769d9ae971386c654bb2e1e"},
+          {"catchor2_firing", "69c9bfa1180a85f1f6c48c9ba5033c86d70fa4eb89982944c3eb900c97a84fae"},
+      };
+      bool shaOk = !packsRoot.empty();
+      for (const R3& r : kR3) {
+        const std::string got = hexSha(slurpBin(packsRoot / "pack_128" / maskRel(r)));
+        if (got != r.sha128) { shaOk = false; std::printf("  readout3 sha: %s mask %s\n", r.tex, got.c_str()); }
+      }
+      for (const auto& m : kModelSha) {
+        const std::string got = hexSha(slurpBin(modelsRoot / (std::string(m[0]) + ".lthm")));
+        if (got != m[1]) { shaOk = false; std::printf("  readout3 sha: model %s %s\n", m[0], got.c_str()); }
+        shaOk = shaOk && cComponentModels::instance().find(m[0]) && !cComponentModels::instance().find(m[0])->quads.empty();
+      }
+      check(ok && shaOk, "READOUT3 ART: the CTAD-14 v2 masks (128 px) and 23 models match CloudAtlas's manifest SHA-256 and load");
+      // (b) decode every value at every size.
+      bool decOk = !packsRoot.empty();
+      int decoded = 0;
+      for (const R3& r : kR3)
+        for (int sz : {128, 64, 32}) {
+          std::string err;
+          const auto im = litholattice::Image::load((packsRoot / ("pack_" + std::to_string(sz)) / maskRel(r)).string(), &err);
+          if (!im || im->width() != sz || im->height() != sz) { decOk = false; std::printf("  readout3 %s %d: load failed %s\n", r.tex, sz, err.c_str()); continue; }
+          struct Px { uint8_t r, g, b; int pos, seg; };
+          std::vector<Px> px;
+          unsigned seen[3] = {0, 0, 0};
+          bool ids = true, inside = true;
+          for (int y = 0; y < sz; ++y)
+            for (int x = 0; x < sz; ++x) {
+              const uint8_t* p = im->pixel(x, y);
+              if (p[1] < 128) continue;
+              int pos = 0, seg = 0;
+              if (!readoutTexelSlot(p[0], p[1], p[2], pos, seg)) { ids = false; continue; }
+              seen[pos] |= 1u << seg;
+              const int a0 = x * 128 / sz, a1 = (x + 1) * 128 / sz, b0 = y * 128 / sz, b1 = (y + 1) * 128 / sz;
+              inside = inside && a0 >= r.ox && a1 <= r.ox + kReadout3W && b0 >= r.oy && b1 <= r.oy + kReadout3H;
+              px.push_back({p[0], p[1], p[2], pos, seg});
+            }
+          const bool full = seen[0] == 0x7Fu && seen[1] == 0x7Fu && seen[2] == 0x7Fu;
+          bool all = true;
+          for (int v = 0; v <= 255 && all; ++v) {
+            unsigned lit[3] = {0, 0, 0};
+            for (const Px& q : px)
+              if (readout3TexelLit(q.r, q.g, q.b, v)) lit[q.pos] |= 1u << q.seg;
+            int back = 0;
+            for (int d = 0; d < 3; ++d) {
+              int dg = -1;
+              for (int k = 0; k < 10; ++k) if (lit[d] == kReadoutSeg7[k]) dg = k;
+              back = dg < 0 ? -1000 : back * 10 + dg;
+            }
+            all = back == v;
+            if (!all) std::printf("  readout3 %s %d: value %03d reads back %d\n", r.tex, sz, v, back);
+          }
+          decoded += all ? 256 : 0;
+          if (!(ids && inside && full && all)) std::printf("  readout3 %s %d: ids %d inside %d segments %02x/%02x/%02x decode %d\n", r.tex, sz, ids, inside, seen[0], seen[1], seen[2], all);
+          decOk = decOk && ids && inside && full && all;
+        }
+      std::printf("  readout3: %d values decoded (10 masks x 3 sizes x 256)\n", decoded);
+      check(decOk && decoded == 10 * 3 * 256,
+            "READOUT3 DECODE: every readout3 mask at 128 / 64 / 32 px has all 21 segments inside its 44 x 28 box, and 000..255 all read back exactly");
+      // (c) bindings.
+      bool bindOk = !packsRoot.empty();
+      for (int sz : {128, 64, 32}) {
+        const std::string rj = slurpBin(packsRoot / ("pack_" + std::to_string(sz)) / "resources.json");
+        for (const R3& r : kR3) {
+          const std::string t(r.tex);
+          const std::string key = t == "catchor2" ? "\"catchor2_readout3_mask\": \"" + maskRel(r) + "\""
+                                                  : "\"" + t + "_v2_readout3_mask\": \"" + maskRel(r) + "\"";
+          if (rj.find(key) == std::string::npos) { bindOk = false; std::printf("  readout3 binding missing in pack_%d: %s\n", sz, key.c_str()); }
+        }
+      }
+      check(bindOk, "READOUT3 BINDINGS: pack_128 / 64 / 32 resources.json bind every <tex>_v2_readout3_mask (and catchor2_readout3_mask)");
+      // (d) the mesher: one kShadeReadout3 quad per component, pack_64 materials.
+      struct Case { BlockId id; const char* tex; int value; uint8_t plane; int want; bool lit; };
+      const std::vector<Case> cases = {
+          {kFusorSum, "fusor_sum", kSignalU8 ? litholattice::signalPaletteIndex(207) : 47, 207, kSignalU8 ? 207 : 47, true},
+          {kThresholdor, "thresholdor", kSignalU8 ? litholattice::signalPaletteIndex(200) : 33, 200, kSignalU8 ? 200 : 33, true},
+          {kMemor, "memor", kSignalU8 ? litholattice::signalPaletteIndex(9) : 9, 9, 9, true},
+          {kCountor, "countor", kSignalU8 ? litholattice::signalPaletteIndex(255) : 64, 255, kSignalU8 ? 255 : 64, true},
+          {kRandor, "randor", kSignalU8 ? litholattice::signalPaletteIndex(100) : 50, 100, kSignalU8 ? 100 : 50, true},
+          {kDialor, "dialor", 13, 0, lkSetPointLevel(13), true},
+          {kLatchor, "fast_latch", 37, 0, lkSetPointLevel(37), true},
+          {kFusor, "breakor", 20, 0, lkSetPointLevel(20), true},
+          {kFusor, "breakor", 0, 0, int(kMaxSignal), true},
+          {kFusorSum, "fusor_sum", 0, 0, 0, false},
+      };
+      bool meshOk3 = ok;
+      for (const Case& c : cases) {
+        MeshInput in{};
+        for (auto& id : in.id) id = kAir;
+        in.id[meshPadIndex(6 + 1, 0 + 1, 5 + 1)] = kStone;
+        in.id[meshPadIndex(6 + 1, 1 + 1, 5 + 1)] = c.id;
+        in.st[meshPadIndex(6 + 1, 1 + 1, 5 + 1)] = makeState(c.value, 0, 0, c.lit);
+        if constexpr (kSignalU8) { in.sig.assign(size_t(kMeshPadVolume), uint8_t(0)); in.sig[size_t(meshPadIndex(6 + 1, 1 + 1, 5 + 1))] = c.plane; }
+        const ChunkMesh m = meshSubChunk(in, MeshContext{blockRegistry(), *mats, &blockAppearance()});
+        const FaceMaterial* mk = mats->named(std::string(c.tex) + "_v2_readout3_mask");
+        int n = 0, mnX = 1 << 30, mxX = -1, mnZ = 1 << 30, mxZ = -1, y0 = -1;
+        bool fields = mk != nullptr;
+        for (const PackedVertex& v : m.verts) {
+          if ((v.mode & kShadeModeMask) != kShadeReadout3) continue;
+          ++n;
+          fields = fields && mk && v.layerIndex() == mk->layer && int(v.value) == c.want && ((v.mode >> 6) & 1) == (c.lit ? 1 : 0);
+          mnX = std::min(mnX, int(v.x)); mxX = std::max(mxX, int(v.x)); mnZ = std::min(mnZ, int(v.z)); mxZ = std::max(mxZ, int(v.z)); y0 = int(v.y);
+        }
+        const R3* r = nullptr;
+        for (const R3& q : kR3) if (std::string(q.tex) == c.tex) r = &q;
+        int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+        if (r) v2ReadoutFootprint(r->ox, r->oy, x0, x1, z0, z1, kReadout3W, kReadout3H);
+        const int w = mxX - mnX, d = mxZ - mnZ;
+        const bool foot = r && ((w == x1 - x0 && d == z1 - z0) || (w == z1 - z0 && d == x1 - x0)) && mnX >= 6 * 16 && mxX <= 7 * 16 &&
+                          mnZ >= 5 * 16 && mxZ <= 6 * 16 && y0 > 16 && y0 <= 32;
+        std::printf("  readout3 mesh %s: value %d -> quad verts %d value %d foot %dx%d y %d\n", c.tex, c.value, n, n ? c.want : -1, w, d, y0);
+        meshOk3 = meshOk3 && n == 4 && fields && foot;
+      }
+      {  // flag on: the Catchor is the v2 sample-and-hold, whose channel lives in component memory (not in the mesh input): no overlay.
+         // flag off: the shipped Catchor face shows its match value on the three-digit readout.
+        MeshInput in{};
+        for (auto& id : in.id) id = kAir;
+        in.id[meshPadIndex(7, 1, 6)] = kStone;
+        in.id[meshPadIndex(7, 2, 6)] = kCatchor;
+        in.st[meshPadIndex(7, 2, 6)] = makeState(12, 0, 0, true);
+        const ChunkMesh m = meshSubChunk(in, MeshContext{blockRegistry(), *mats, &blockAppearance()});
+        int n = 0, val = -1;
+        for (const PackedVertex& v : m.verts) if ((v.mode & kShadeModeMask) == kShadeReadout3) { ++n; val = v.value; }
+        std::printf("  readout3 mesh catchor: verts %d value %d\n", n, val);
+        meshOk3 = meshOk3 && (kSignalU8 ? n == 0 : (n == 4 && val == 12));
+      }
+      check(meshOk3, "READOUT3 MESH: Fusor Sum, Thresholdor, Memor, Countor, Randor (shown level), Dialor, Latchor, Breakor (set-point level) "
+                     "and the shipped Catchor (flag off) mesh one kShadeReadout3 quad: readout3 mask, value 0..255, lit bit, 44 x 28 box on the top");
+      // (e) software renderer: the readout draws purple segments (not the raw mask) and follows the value.
+      {
+        constexpr int W = 160, H = 120;
+        auto frame = [&](int shown, size_t& purple) {
+          MeshInput in{};
+          for (auto& id : in.id) id = kAir;
+          for (int x = 5; x <= 7; ++x) for (int z = 4; z <= 6; ++z) in.id[meshPadIndex(x + 1, 1, z + 1)] = kStone;
+          in.id[meshPadIndex(7, 2, 6)] = kFusorSum;
+          in.st[meshPadIndex(7, 2, 6)] = makeState(kSignalU8 ? litholattice::signalPaletteIndex(shown) : shown, 0, 0, true);
+          if constexpr (kSignalU8) { in.sig.assign(size_t(kMeshPadVolume), uint8_t(0)); in.sig[size_t(meshPadIndex(7, 2, 6))] = uint8_t(shown); }
+          const ChunkMesh m = meshSubChunk(in, MeshContext{blockRegistry(), *mats, &blockAppearance()});
+          cSoftwareRenderer sw;
+          sw.setPerPixelShading(true);
+          sw.setShimmer(false);
+          sw.textureArray().upload(tex);
+          sw.setMaterials(*mats);
+          sw.resize(W, H);
+          sw.clear(0xFF202428);
+          const Vec3 eye{6.5f, 3.4f, 5.9f}, target{6.5f, 1.4f, 5.45f};
+          Vec3 fwd{target.x - eye.x, target.y - eye.y, target.z - eye.z};
+          const float len = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+          fwd.x /= len; fwd.y /= len; fwd.z /= len;
+          const Mat4 vp = mul(perspective(float(50.0 * 3.14159265358979 / 180.0), float(W) / float(H), 0.1f, 100.f), lookDir(eye, fwd));
+          sw.renderMesh(m.verts.data(), m.verts.size(), vp.m);
+          const auto& fb = sw.framebuffer();
+          purple = 0;
+          for (size_t i = 0; i < size_t(W) * H; ++i) {
+            const uint32_t p = fb.pixels[i];
+            const int pr = int((p >> 16) & 0xFF), pg = int((p >> 8) & 0xFF), pb = int(p & 0xFF);
+            purple += pb >= 200 && pr >= 130 && pr <= 175 && pg >= 80 && pg <= 118;
+          }
+          uint64_t h = 1469598103934665603ull;
+          for (size_t i = 0; i < size_t(W) * H; ++i) { h ^= fb.pixels[i]; h *= 1099511628211ull; }
+          return h;
+        };
+        size_t p8 = 0, p111 = 0, p250 = 0;
+        const int hi = kSignalU8 ? 250 : 64;
+        const uint64_t h8 = frame(8, p8), h111 = frame(kSignalU8 ? 111 : 11, p111), hHi = frame(hi, p250);
+        std::printf("  readout3 software: purple px %zu / %zu / %zu, frames %016llx %016llx %016llx\n", p8, p111, p250,
+                    (unsigned long long)h8, (unsigned long long)h111, (unsigned long long)hHi);
+        check(ok && p8 > 20 && p111 > 5 && p111 < p8 && p250 > p111 && h8 != h111 && h111 != hHi,
+              "READOUT3 SOFTWARE: the software renderer draws the three-digit readout as purple segments that follow the value (008 lights more segments than 111 / 011)");
+      }
+      // (f) the shader / vertex-drop / software mirrors.
+      {
+        const fs::path eng = packsRoot.parent_path().parent_path().parent_path().parent_path() / "engine";  // game/LithoKraft/assets/packs -> repo
+        const std::string sh = slurpBin(eng / "assets/shaders/chunk_shading.glsl"), vs = slurpBin(eng / "assets/shaders/chunk.vert"),
+                          vk = slurpBin(eng / "assets/shaders/vk/chunk_vert_body.glsl"), sw = slurpBin(eng / "src/render/software_renderer.cpp");
+        const size_t a = sh.find("} else if (vMode == MODE_READOUT3)"), b = a == std::string::npos ? a : sh.find("#ifdef LITHO_VK_FX", a);
+        const std::string br = a == std::string::npos || b == std::string::npos ? std::string() : sh.substr(a, b - a);
+        auto has = [](const std::string& t, const char* k) { return t.find(k) != std::string::npos; };
+        const char* drop = "if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21 || vMode == 24) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;";
+        check(has(sh, "const int MODE_READOUT3 = 24;") && has(br, "int v3 = vVal & 255;") && has(br, "sb >= 1 && sb <= 7") && has(br, "(v3 / 100) % 10") &&
+                  has(br, "const int SEG3[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);") && has(br, "base = READOUT_PURPLE;") &&
+                  has(br, "readoutPx = true") && !has(br, "vVal & 128") && !has(br, "v3 >= 10") && has(vs, drop) && has(vk, drop) &&
+                  has(sw, "readout3TexelLit(") && has(sw, "sm == kShadeReadout3"),
+              "READOUT3 SHADERS: GLSL MODE_READOUT3 (GL + Vulkan) decodes R tens / ones and B hundreds of 000..255 with leading zeros, no powered-bit look; "
+              "both vertex shaders and the software renderer drop and draw mode 24");
+      }
     }
     {  // 2026-11-16 trace_bake_cpu (JD 4:18 PM: "Have CloudAtlas make a 64 px software set";
        // "Turning with the wire is fine"). Exercises the Trace on-wire bake on CPU paths:
