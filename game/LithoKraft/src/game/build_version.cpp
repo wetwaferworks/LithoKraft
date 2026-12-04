@@ -17,6 +17,14 @@ std::string buildInfo() {
 #else
   const char* type = "Debug";
 #endif
-  return std::string("LithoKraft ") + LITHOKRAFT_GAME_COUNTER + " | " + LITHOKRAFT_ALPHA_VERSION + " (" + LITHOKRAFT_COMMIT + ") " + type + " built " + __DATE__ + " " + __TIME__;
+  // 2026-12-04 L5 (JD: the HUD said e7b989ca / Dec 3 on the L4 exe): the stamp names the signal width, so a U8 build reads
+  // "DebugOpt U8". The commit and the time are only true if this file is recompiled every build: the build driver (bk.py)
+  // always recompiles it and passes the current HEAD as LITHOKRAFT_COMMIT (a CMake configure pins the hash it saw).
+#if defined(LK_SIGNAL_U8) && LK_SIGNAL_U8
+  const char* width = " U8";
+#else
+  const char* width = "";
+#endif
+  return std::string("LithoKraft ") + LITHOKRAFT_GAME_COUNTER + " | " + LITHOKRAFT_ALPHA_VERSION + " (" + LITHOKRAFT_COMMIT + ") " + type + width + " built " + __DATE__ + " " + __TIME__;
 }
 }  // namespace lithokraft
