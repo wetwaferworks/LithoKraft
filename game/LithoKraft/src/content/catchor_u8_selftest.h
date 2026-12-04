@@ -189,6 +189,53 @@ inline int runCatchorU8SelfTest() {
     check(imported && m && m->history == 255 && int(w.getSignal(8, wy, z)) == 255,
           "CATCHOR U8 SIM: after an SGNL import the held value is intact and the plane copy is re-derived from memory");
   }
+  // --- data line "wired" = a neighbour whose output actually drives the data face (2026-12-04, JD ruling) ---
+  auto emptyWorld = [&]() {
+    ChunkMap w;
+    w.setRegistry(&blockRegistry());
+    { auto col = std::make_unique<ChunkColumn>(); col->cx = 0; col->cz = 0; w.insert(std::move(col)); }
+    for (int x = 0; x < 16; ++x) for (int zz = 0; zz < 16; ++zz) w.set(x, wy - 1, zz, kWaferSilicon);
+    return w;
+  };
+  {
+    // Packed row, pitch 1: six Catchors side by side facing N, each one's left (data) neighbour is the previous Catchor, whose
+    // output faces N, AWAY from it. Each has its own torch-fed Trace behind it (level 255 = channel 255, old setting 64). No column
+    // may read the neighbour as a silent data line: all six unwired -> the matched back level (255) is held in every column.
+    ChunkMap w = emptyWorld();
+    constexpr int x0 = 2, n = 6, rz = 8;
+    for (int i = 0; i < n; ++i) {
+      w.set(x0 + i, wy, rz, kCatchor); w.setState(x0 + i, wy, rz, makeState(64, 0, 0, false));
+      w.set(x0 + i, wy, rz + 1, kRedTrace);
+      w.set(x0 + i, wy, rz + 2, kRedTorch);
+    }
+    cSignalSim sim; sim.scan(w);
+    for (int i = 0; i < 40; ++i) sim.tick(w, 0, 0, 100, none);
+    bool every = true; int bad = -1, cols = 0;
+    for (int i = 0; i < n; ++i) {
+      const ComponentMemory* m = sim.debugMem(x0 + i, wy, rz);
+      const bool ok = m && m->channel == 255 && m->history == 255 && int(w.getSignal(x0 + i, wy, rz)) == 255;
+      every = every && ok; if (ok) ++cols; else if (bad < 0) bad = i;
+    }
+    std::printf("  [info] catchor packed row pitch 1: %d of %d columns hold 255, first bad column %d\n", cols, n, bad);
+    check(every, "CATCHOR U8 PACKED ROW: pitch 1, each left neighbour faces away (not a data line): every column fires and holds the matched level");
+  }
+  for (int variant = 0; variant < 3; ++variant) {
+    // Same back chain as above (channel 252). The data side (N of the E-facing Catchor): 0 = a real driver, silent (a Catchor facing
+    // S, drives the face); 1 = a real driver at a level (Trace fed by a torch, 255); 2 = nothing (unwired, reads the matched level 252).
+    ChunkMap w = build();
+    w.set(8, wy, z - 1, kAir); w.set(8, wy, z - 2, kAir);
+    if (variant == 0) { w.set(8, wy, z - 1, kCatchor); w.setState(8, wy, z - 1, makeState(0, 2, 0, false)); }
+    if (variant == 1) { w.set(8, wy, z - 1, kRedTrace); w.set(8, wy, z - 2, kRedTorch); }
+    cSignalSim sim; sim.scan(w);
+    sim.use(w, 3, wy, z, none);
+    for (int i = 0; i < 40; ++i) sim.tick(w, 0, 0, 100, none);
+    const ComponentMemory* m = sim.debugMem(8, wy, z);
+    const int want = variant == 0 ? 0 : variant == 1 ? 255 : 252;
+    char msg[160];
+    std::snprintf(msg, sizeof msg, "CATCHOR U8 DATA FACE: %s -> the Catchor fires (back matched) and holds %d",
+                  variant == 0 ? "a real driver, silent, writes 0" : variant == 1 ? "a real driver at 255 is written" : "no neighbour: unwired reads the matched back level", want);
+    check(m && m->prevIn == 1 && m->history == want && int(w.getSignal(8, wy, z)) == want, msg);
+  }
   // --- determinism: world hash identical at 1 / 2 / 4 / 8 / 12 handshake workers ---
   {
     auto hashOf = [&](ChunkMap& w, cSignalSim& s) {

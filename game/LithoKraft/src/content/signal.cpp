@@ -1850,7 +1850,20 @@ bool cSignalSim::gatherInputs(ChunkMap& w, int64_t k, Comp& c, int x, int y, int
       const int ld = dirLeft(stFacing(w.getState(x, y, z)));
       const int nx = x + kDirX[ld], nz = z + kDirZ[ld];
       const SimRole nr = roleOf(blockRegistry().def(w.get(nx, y, nz)));
-      in.dataWired = nr == SimRole::Wire || nr == SimRole::Torch || comps_.contains(packPos(nx, y, nz));
+      if (nr == SimRole::Wire || nr == SimRole::Torch) {
+        in.dataWired = true;
+      } else if (const auto nc = comps_.find(packPos(nx, y, nz)); nc != comps_.end()) {
+        // 2026-12-04 (JD ruling): a component counts as the data line only if its output faces this Catchor's data face. One whose
+        // output points elsewhere (a packed row) is NOT a driver: the line is unwired and reads the matched back level. The probe asks
+        // the neighbour's own emit rule with every output at full, so a silent real driver still counts (and writes 0).
+        static const ComponentMemory probe = [] {
+          ComponentMemory m;
+          m.out = m.out2 = m.history = 255;
+          m.pulse = true;
+          return m;
+        }();
+        in.dataWired = compEmit(nc->second.behavior, probe, nc->second.emitMode, dirBack(ld), w.getState(nx, y, nz)) > 0;
+      }
     }
   }
   if (role == SimRole::Pushor) {  // 2026-12-02 (JD): direct soft / hard power only. No QC / block-above / two-high / diagonal / BUD.
