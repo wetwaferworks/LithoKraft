@@ -2450,8 +2450,13 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
             if (im && std::fabs(det) > 1e-6f) {
               int mnx = 64, mny = 64;
               for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { const uint8_t* p = im->pixel(x, y); if (readout3Key(p[0], p[1], p[2])) { mnx = std::min(mnx, x); mny = std::min(mny, y); } }
+              const int rotQ = (4 - ((q[0]->faceAo >> 5) & 3)) & 3;
               const std::function<bool(int, int)> litFn = [&](int px, int py) {
-                const float tu = (float(px) + 0.5f) / 64.f * 16.f, tv = (float(py) + 0.5f) / 64.f * 16.f;  // tile uv in vertex units (rot 0)
+                // mask texel -> vertex uv: the quad's uv is rotated by (4 - rot) & 3 against the tile (renderer: rotUV(uvW, (4 - gRot) & 3)), so apply the inverse
+                const float ru = (float(px) + 0.5f) / 64.f, rv = (float(py) + 0.5f) / 64.f;
+                float uu = ru, vv = rv;
+                if (rotQ == 1) { uu = 1.f - rv; vv = ru; } else if (rotQ == 2) { uu = 1.f - ru; vv = 1.f - rv; } else if (rotQ == 3) { uu = rv; vv = 1.f - ru; }
+                const float tu = uu * 16.f, tv = vv * 16.f;
                 const float eu = tu - a0[0], ev = tv - a0[1];
                 const float k1 = (eu * dv2 - du2 * ev) / det, k2 = (du1 * ev - eu * dv1) / det;
                 const float wx = a0[2] + k1 * (a1[2] - a0[2]) + k2 * (a2[2] - a0[2]), wz = a0[3] + k1 * (a1[3] - a0[3]) + k2 * (a2[3] - a0[3]);
@@ -2467,8 +2472,8 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
               if (back != lvl) {  // diagnostic: cell map of the 22 x 14 box (# lit, . dark) and frame red extent
                 int rx0 = W, rx1 = -1, ry0 = H, ry1 = -1, reds = 0;
                 for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const uint32_t c = fb.pixels[size_t(y) * W + size_t(x)]; if (((c >> 16) & 0xFF) >= 0x60 && int((c >> 16) & 0xFF) > int((c >> 8) & 0xFF) + 0x30) { ++reds; rx0 = std::min(rx0, x); rx1 = std::max(rx1, x); ry0 = std::min(ry0, y); ry1 = std::max(ry1, y); } }
-                std::printf("    [diag] lvl %d det %g a0 %g %g %g %g a1 %g %g %g %g a2 %g %g %g %g topY %g mn %d,%d reds %d box x %d..%d y %d..%d centre px %08x\n", lvl, det, a0[0], a0[1], a0[2], a0[3], a1[0], a1[1], a1[2], a1[3], a2[0], a2[1], a2[2], a2[3], topY, mnx, mny, reds, rx0, rx1, ry0, ry1, fb.pixels[size_t(H / 2) * W + W / 2]);
-                for (int cy = 0; cy < 14; ++cy) { char row[40]; int k = 0; for (int cx = 0; cx < 22; ++cx) row[k++] = litFn(mnx + cx * 2 + 1, mny + cy * 2 + 1) ? '#' : '.'; row[k] = 0; std::printf("    [diag] %s\n", row); }
+                std::printf("    [diag] lvl %d rotQ %d det %g a0 %g %g %g %g a1 %g %g %g %g a2 %g %g %g %g topY %g mn %d,%d reds %d box x %d..%d y %d..%d centre px %08x\n", lvl, rotQ, det, a0[0], a0[1], a0[2], a0[3], a1[0], a1[1], a1[2], a1[3], a2[0], a2[1], a2[2], a2[3], topY, mnx, mny, reds, rx0, rx1, ry0, ry1, fb.pixels[size_t(H / 2) * W + W / 2]);
+                for (int cy = 0; cy < 14; ++cy) { char row[40]; int k = 0; for (int cx = 0; cx < 11; ++cx) row[k++] = litFn(mnx + cx * 2 + 1, mny + cy * 2 + 1) ? '#' : '.'; row[k] = 0; std::printf("    [diag] %s\n", row); }
               }
             }
             wSw = wSw && back == lvl;
@@ -2608,7 +2613,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       // 2026-12-04 L5: 8-bit frames now draw CloudAtlas wire v3 (pieces + centre readout, no bake), so the 8-bit row is
       // re-pinned from the L5 gate; the flag-off row is unchanged.
       static const uint64_t kSwGoldenOff[] = {0xdf7a8677f73187bdull, 0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull, 0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
-      static const uint64_t kSwGoldenU8[] = {0x0ull, 0x0ull, 0x0ull, 0x0ull, 0x0ull};  // L5_PIN_SW
+      static const uint64_t kSwGoldenU8[] = {0xaee7c33bc0378ccbull, 0x33233849c104516cull, 0x6cd88ccc5ff6b88cull, 0x0aea6f8bd40c689eull, 0xd8e944f64fcb9c77ull};  // pinned 2026-12-04 L5 (ON, two identical runs)
       const uint64_t* kSwGolden = kSignalU8 ? kSwGoldenU8 : kSwGoldenOff;
       bool swPinned = swH.size() == 5;
       for (size_t i = 0; swPinned && i < 5; ++i) swPinned = swH[i] == kSwGolden[i];
