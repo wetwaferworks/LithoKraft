@@ -1961,7 +1961,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
               tex.texture(TextureId{mats->wirePiece(kBlueTrace, WirePiece::Corner).layer}).name == "blue_trace_corner" &&
               tex.palette(PaletteId{uint16_t(b.stripPalette[0])}).name == "red_trace" &&
               tex.palette(PaletteId{uint16_t(b.tierPalette[2])}).name == "vga64" &&
-              tex.texture(TextureId{uint16_t(b.stripRing[1])}).name == "blue_trace_ring_mask" &&
+              tex.texture(TextureId{uint16_t(b.stripRing[1])}).name == (kSignalU8 ? "trace3_blue_trace_ring_mask" : "blue_trace_ring_mask") &&  // L5: 8-bit binds the v3 ring
               // WaferBeta: the Repeator's d2-d16 tint masks replace repeator_delay_mask (kShadeTraceTint)
               mats->tintSlot(mats->face(kRepeator, FaceSlot::Front, false).layer) != 0 &&
               tex.texture(TextureId{uint16_t(b.tintMask[mats->tintSlot(mats->face(kRepeator, FaceSlot::Front, false).layer) - 1])}).name == "repeator_front_tintmask",
@@ -2029,7 +2029,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       for (int x = 5; x <= 7; ++x) at(x, 1, 5) = kBlueTrace;
       stAt(6, 1, 5) = makeState(40);
       const ChunkMesh m = meshSubChunk(in, MeshContext{blockRegistry(), *mats, &blockAppearance()});
-      const FaceMaterial* arm = mats->named("trace_arm_blue");
+      const FaceMaterial* arm = (kSignalU8 && mats->named("trace3_trace_arm_blue")) ? mats->named("trace3_trace_arm_blue") : mats->named("trace_arm_blue");  // L5: 8-bit risers are the v3 arm
       int mnY = 1 << 30, mxY = -1;
       if (arm)
         for (const PackedVertex& v : m.verts)
@@ -2438,7 +2438,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
             const auto a0 = P(0), a1 = P(1), a2 = P(2);
             const float du1 = a1[0] - a0[0], dv1 = a1[1] - a0[1], du2 = a2[0] - a0[0], dv2 = a2[1] - a0[1], det = du1 * dv2 - du2 * dv1;
             const float topY = float(q[0]->y) / 16.f;
-            const Vec3 eye{6.5f, topY + 0.9f, 5.52f}, target{6.5f, topY, 5.5f};
+            const Vec3 eye{6.5f, topY + 0.9f, 5.8f}, target{6.5f, topY, 5.5f};  // tilted ~18 deg: a straight-down view is degenerate against the +Y up vector
             Vec3 fwd{target.x - eye.x, target.y - eye.y, target.z - eye.z};
             const float len = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
             fwd.x /= len; fwd.y /= len; fwd.z /= len;
@@ -2450,7 +2450,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
             if (im && std::fabs(det) > 1e-6f) {
               int mnx = 64, mny = 64;
               for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { const uint8_t* p = im->pixel(x, y); if (readout3Key(p[0], p[1], p[2])) { mnx = std::min(mnx, x); mny = std::min(mny, y); } }
-              back = glyphBack([&](int px, int py) {
+              const std::function<bool(int, int)> litFn = [&](int px, int py) {
                 const float tu = (float(px) + 0.5f) / 64.f * 16.f, tv = (float(py) + 0.5f) / 64.f * 16.f;  // tile uv in vertex units (rot 0)
                 const float eu = tu - a0[0], ev = tv - a0[1];
                 const float k1 = (eu * dv2 - du2 * ev) / det, k2 = (du1 * ev - eu * dv1) / det;
@@ -2462,7 +2462,14 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
                 const uint32_t c = fb.pixels[size_t(sy) * W + size_t(sx)];
                 const int r = int((c >> 16) & 0xFF), g = int((c >> 8) & 0xFF);
                 return r >= 0x60 && r > g + 0x30;  // lit = the red ramp; plate #161922 / ghost #2C3242 are not
-              }, mnx, mny, 2);
+              };
+              back = glyphBack(litFn, mnx, mny, 2);
+              if (back != lvl) {  // diagnostic: cell map of the 22 x 14 box (# lit, . dark) and frame red extent
+                int rx0 = W, rx1 = -1, ry0 = H, ry1 = -1, reds = 0;
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const uint32_t c = fb.pixels[size_t(y) * W + size_t(x)]; if (((c >> 16) & 0xFF) >= 0x60 && int((c >> 16) & 0xFF) > int((c >> 8) & 0xFF) + 0x30) { ++reds; rx0 = std::min(rx0, x); rx1 = std::max(rx1, x); ry0 = std::min(ry0, y); ry1 = std::max(ry1, y); } }
+                std::printf("    [diag] lvl %d det %g a0 %g %g %g %g a1 %g %g %g %g a2 %g %g %g %g topY %g mn %d,%d reds %d box x %d..%d y %d..%d centre px %08x\n", lvl, det, a0[0], a0[1], a0[2], a0[3], a1[0], a1[1], a1[2], a1[3], a2[0], a2[1], a2[2], a2[3], topY, mnx, mny, reds, rx0, rx1, ry0, ry1, fb.pixels[size_t(H / 2) * W + W / 2]);
+                for (int cy = 0; cy < 14; ++cy) { char row[40]; int k = 0; for (int cx = 0; cx < 22; ++cx) row[k++] = litFn(mnx + cx * 2 + 1, mny + cy * 2 + 1) ? '#' : '.'; row[k] = 0; std::printf("    [diag] %s\n", row); }
+              }
             }
             wSw = wSw && back == lvl;
           }
