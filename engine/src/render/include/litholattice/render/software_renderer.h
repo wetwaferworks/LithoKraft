@@ -450,6 +450,7 @@ class cSoftwareRenderer : public IRenderer {
   std::array<int, 32> tintMask_{}; std::array<int, 2> stripPal_{};  ///< 2026-10-16 kShadeTraceTint
   std::array<int, 4> leafGlow_{};  ///< 2026-10-16 crystal twinkle glow layers
   int twinkleMode_ = 2; uint32_t twinklePhase_ = 0;
+  int wireU8_ = 0;      ///< 2026-12-03: MaterialBindings::wireU8 (unpowered baked wire gets a faint hue in 8-bit mode)
   int bakedSwOff_ = 0;  ///< 2026-11-16: MaterialBindings::stripBakedSwOffset (Trace on-wire bake)
   std::array<int, 3> lampPal_{{-1, -1, -1}}, lampMask_{{-1, -1, -1}}, lampRim_{{-1, -1, -1}};  ///< 2026-10-16: colour-lamp bindings  ///< the one texture store (setTextures + ITextureArray)
 

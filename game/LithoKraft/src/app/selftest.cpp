@@ -2066,9 +2066,12 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       }
       check(meshOk, "trace_bake_cpu: the fixture wire meshes the software bake for its strength (value bit 128, straight + end, red + blue) at 0/1/16/33/64");
       check(ok && covered && distinct, "trace_bake_cpu: software frames at 0/1/16/33/64 draw the wire and differ per strength (GOLDEN trace_bake_sw_sNN)");
-      // Pinned 2026-11-16 from gate iT64 (c3dd716). Update deliberately, with the cause, if the bake
-      // art, the fixture, the camera or the software shading of baked strips changes.
-      static const uint64_t kSwGolden[] = {0xdf7a8677f73187bdull, 0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull,
+      // Pinned 2026-11-16 from gate iT64 (c3dd716). 2026-12-03 (JD): ON s00 changes because unpowered baked
+      // Trace in 8-bit mode carries a faint channel hue (unlitWireHue / UNLIT_WIRE_TINT); s01..s64 unchanged.
+      // Flag off keeps the original s00. Update deliberately, with the cause, if the bake art, the fixture,
+      // the camera or the software shading of baked strips changes.
+      static const uint64_t kSwGolden[] = {kSignalU8 ? 0x8c85f1aafe1ce02eull : 0xdf7a8677f73187bdull,
+                                           0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull,
                                            0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
       bool swPinned = swH.size() == 5;
       for (size_t i = 0; swPinned && i < 5; ++i) swPinned = swH[i] == kSwGolden[i];

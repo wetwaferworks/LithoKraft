@@ -183,6 +183,7 @@ const float PROC_GLOW_GAIN = 1.35;  // wafer trace energy into the bloom target
 // 8-bit Trace wires (stage 7, uWireU8 != 0 only). The vertex shaders keep the baked shade/flag byte as it always was
 // (vVal bits 0..6 = shade 0..64, bit 7 = baked LED readout) and put the level's two low bits in vVal bits 8..9, so the
 // exact plane level is 4 * shade - 3 + fine (0 stays 0). Mirrors signalWireLevel() in world/chunk.h.
+const float UNLIT_WIRE_TINT = 0.25;  // 2026-12-03 (JD): strength of the faint hue on unpowered baked wire (mirrored in software_renderer.cpp)
 int wireLevel8() {
   int sh = vVal & 127;
   return sh <= 0 ? 0 : min(255, 4 * sh - 3 + ((vVal >> 8) & 3));
@@ -278,6 +279,9 @@ void main() {
         const vec3 lw = vec3(0.299, 0.587, 0.114);
         float lr = dot(wireRamp256(brow, lvl), lw) / max(dot(texelFetch(uPal, ivec2(vVal & 127, brow), 0).rgb, lw), 1e-3);
         base = clamp(base * clamp(lr, 0.85, 1.18), 0.0, 1.0);
+      } else {  // 2026-12-03 (JD): unpowered red / blue Trace carries a faint hue of its colour (not the lit tint). 8-bit mode only.
+        vec3 hue = texelFetch(uPal, ivec2(64, brow), 0).rgb;
+        base *= mix(vec3(1.0), hue / max(max(hue.r, max(hue.g, hue.b)), 1e-3), UNLIT_WIRE_TINT);
       }
       if (uDigits > 0) base = wireReadout3(base, rotUV(uvW, (4 - gRot) & 3), lvl);
     }

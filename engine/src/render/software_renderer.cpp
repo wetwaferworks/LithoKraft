@@ -1136,6 +1136,18 @@ static uint32_t traceTint(uint32_t texel, uint32_t shaded, bool blue, uint8_t va
   return 0xFF000000u | (q(c[0]) << 16) | (q(c[1]) << 8) | q(c[2]);
 }
 
+// 2026-12-03 (JD): unpowered baked Trace in 8-bit mode carries a faint hue of its channel colour (lit stays the real
+// powered look). CPU mirror of chunk_shading.glsl UNLIT_WIRE_TINT: rgb *= mix(1, hue / max(hue), 0.25), hue = ramp[64].
+static uint32_t unlitWireHue(uint32_t shaded, bool blue) {
+  const uint32_t h = (blue ? kBlueTraceRamp : kRedTraceRamp)[64];
+  const float hc[3] = {float((h >> 16) & 0xFF), float((h >> 8) & 0xFF), float(h & 0xFF)};
+  const float mx = std::max(hc[0], std::max(hc[1], hc[2]));
+  const float sc[3] = {float((shaded >> 16) & 0xFF), float((shaded >> 8) & 0xFF), float(shaded & 0xFF)};
+  uint32_t o[3];
+  for (int i = 0; i < 3; ++i) o[i] = uint32_t(sc[i] * (1.f + 0.25f * (hc[i] / std::max(mx, 1.f) - 1.f)) + 0.5f);
+  return (shaded & 0xFF000000u) | (o[0] << 16) | (o[1] << 8) | o[2];
+}
+
 /// Per-pixel rasterization with shader (slower, higher quality).
 /// `groundFx` marks a kShadeGroundPulse quad of the mesh renderFrame is
 /// currently drawing: the wafer ground pulse + ground traces emissives
@@ -1613,6 +1625,7 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
           }
           uint32_t color = shader(fin);
           if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
+          else if (baked && wireU8_ != 0 && (tlQuadValue & 127) == 0) color = unlitWireHue(color, tlQuadMode == kShadeStripTint1);  // 2026-12-03 (JD): faint colour hue when unpowered
           else if (tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) color = lampShade(fin, color);
           else if (tlQuadMode == kShadeLeaf && twinkleMode_ > 0 && tlQuadValue > 0) color = leafTwinkle(fin, color);
           else if (tlQuadMode == kShadeTraceTint) color = traceTintShade(fin, color);
@@ -2056,6 +2069,7 @@ void cSoftwareRenderer::setMaterials(const BlockMaterials& materials) {
   tintMask_ = b.tintMask; stripPal_ = b.stripPalette;  // 2026-10-16 kShadeTraceTint
   memMask_ = b.cellMask;  // 2026-10-31 Memor seg7
   bakedSwOff_ = b.stripBakedSwOffset;  // 2026-11-16 Trace on-wire bake
+  wireU8_ = b.wireU8;
 }
 
 int cSoftwareRenderer::loadShaders(const ShaderLibrary& /*shaders*/) {

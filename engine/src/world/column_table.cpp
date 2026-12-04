@@ -33,7 +33,7 @@ size_t snapBytes(const ColumnSnap& s) {
 
 size_t SubSnap::bytes() const {
   // state[] dominates; the paletted block/material storage is small next to it.
-  return sizeof(SubSnap) + lut.size() * sizeof(BlockId) + full.size() * sizeof(BlockId) + 1024;
+  return sizeof(SubSnap) + data.signal.size() + lut.size() * sizeof(BlockId) + full.size() * sizeof(BlockId) + 1024;
 }
 
 bool cowColumnsEnabled() {
@@ -95,6 +95,7 @@ std::shared_ptr<const ColumnSnap> ColumnTable::publishLocked(const ChunkMap& w, 
     auto ss = std::make_shared<SubSnap>();
     ss->data.blocks = s->blocks;
     ss->data.state = s->state;
+    ss->data.signal = s->signal;  // 8-bit Trace (LK_SIGNAL_U8): the plane must ride the snapshot, else a pinned mesh reads every wire as 0 (unlit)
     ss->data.materials = s->materials;
     ss->data.nonAir = s->nonAir;
     if (s->blocks.width() == VoxelPalette::Width::W64) {
