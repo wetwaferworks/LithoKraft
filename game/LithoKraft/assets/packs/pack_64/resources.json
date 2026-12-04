@@ -1721,7 +1721,25 @@
     "routor_via_mode2_bottom_base": "textures/blocks/routor/routor_via_mode2_bottom_base.png",
     "routor_via_mode2_bottom_tintmask": "textures/blocks/routor/routor_via_mode2_bottom_tintmask.png",
     "routor_via_mode3_bottom_base": "textures/blocks/routor/routor_via_mode3_bottom_base.png",
-    "routor_via_mode3_bottom_tintmask": "textures/blocks/routor/routor_via_mode3_bottom_tintmask.png"
+    "routor_via_mode3_bottom_tintmask": "textures/blocks/routor/routor_via_mode3_bottom_tintmask.png",
+    "trace3_blue_trace": "textures/blocks/trace_v3/blue_trace.png",
+    "trace3_blue_trace_corner": "textures/blocks/trace_v3/blue_trace_corner.png",
+    "trace3_blue_trace_cross": "textures/blocks/trace_v3/blue_trace_cross.png",
+    "trace3_blue_trace_dot": "textures/blocks/trace_v3/blue_trace_dot.png",
+    "trace3_blue_trace_end": "textures/blocks/trace_v3/blue_trace_end.png",
+    "trace3_blue_trace_t": "textures/blocks/trace_v3/blue_trace_t.png",
+    "trace3_red_trace": "textures/blocks/trace_v3/red_trace.png",
+    "trace3_red_trace_corner": "textures/blocks/trace_v3/red_trace_corner.png",
+    "trace3_red_trace_cross": "textures/blocks/trace_v3/red_trace_cross.png",
+    "trace3_red_trace_dot": "textures/blocks/trace_v3/red_trace_dot.png",
+    "trace3_red_trace_end": "textures/blocks/trace_v3/red_trace_end.png",
+    "trace3_red_trace_t": "textures/blocks/trace_v3/red_trace_t.png",
+    "trace3_trace_arm_blue": "textures/blocks/trace_v3/trace_arm_blue.png",
+    "trace3_trace_arm_red": "textures/blocks/trace_v3/trace_arm_red.png",
+    "trace3_blue_trace_readout3_mask": "textures/masks/trace_v3/blue_trace_readout3_mask.png",
+    "trace3_blue_trace_ring_mask": "textures/masks/trace_v3/blue_trace_ring_mask.png",
+    "trace3_red_trace_readout3_mask": "textures/masks/trace_v3/red_trace_readout3_mask.png",
+    "trace3_red_trace_ring_mask": "textures/masks/trace_v3/red_trace_ring_mask.png"
   },
   "animations": {
     "pulsor_top_firing": {
@@ -1792,7 +1810,9 @@
       "palette": "blue_trace",
       "masks": {
         "dot": "blue_trace_dot_mask",
-        "ring": "blue_trace_ring_mask"
+        "ring": "blue_trace_ring_mask",
+        "ring3": "trace3_blue_trace_ring_mask",
+        "readout3": "trace3_blue_trace_readout3_mask"
       }
     },
     "blue_via": {
@@ -2283,7 +2303,9 @@
       "palette": "red_trace",
       "masks": {
         "dot": "red_trace_dot_mask",
-        "ring": "red_trace_ring_mask"
+        "ring": "red_trace_ring_mask",
+        "ring3": "trace3_red_trace_ring_mask",
+        "readout3": "trace3_red_trace_readout3_mask"
       }
     },
     "red_via": {
