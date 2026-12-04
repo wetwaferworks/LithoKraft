@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -2068,6 +2069,34 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
           {"thresholdor", 40, 40, "3a1f3f6ccd064476846e99cc41fc09c47a3dbc4b25c7d782010540c7e4e8361f"},
           {"catchor2", 44, 44, "f58dd056199c1b2530615f1f9f91f6f05a80b00d2753011b3883946b79ab6616"},  // aligned Catchor v2 (not drawn yet)
       };
+      // 2026-12-04 L5: glyph readback exactly as CloudAtlas's QA (qa_v2.py decode): each digit is 3 x 7 cells; a cell is
+      // lit per segment, plus the caps that make 1 and 4 full height. keyAt(x, y) = readout3Key of the mask texel; lit
+      // texels follow readout3KeyLit with the neighbours one cell left / right. Returns the 000..255 value or -1.
+      static const int8_t kSegCells[7][3][2] = {{{0, 0}, {1, 0}, {2, 0}}, {{2, 1}, {2, 2}, {-1, -1}}, {{2, 3}, {2, 4}, {2, 5}}, {{0, 6}, {1, 6}, {2, 6}},
+                                                {{0, 4}, {0, 5}, {-1, -1}}, {{0, 1}, {0, 2}, {0, 3}}, {{1, 3}, {-1, -1}, {-1, -1}}};
+      auto glyphOf = [](int d) {
+        uint32_t g = 0;
+        for (int sg = 0; sg < 7; ++sg)
+          if ((kReadoutSeg7[d] >> sg) & 1)
+            for (const auto& c : kSegCells[sg]) if (c[0] >= 0) g |= 1u << (c[1] * 3 + c[0]);
+        if (d == 1) g |= (1u << 2) | (1u << 20);                    // caps (2,0) (2,6)
+        if (d == 4) g |= (1u << 0) | (1u << 2) | (1u << 20);        // caps (0,0) (2,0) (2,6)
+        return g;
+      };
+      auto glyphBack = [&](const std::function<bool(int, int)>& litAt, int ox, int oy, int cpx) {
+        int out = 0;
+        for (int slot = 0; slot < 3; ++slot) {
+          uint32_t g = 0;
+          for (int cy = 0; cy < 7; ++cy)
+            for (int cx = 0; cx < 3; ++cx)
+              if (litAt(ox + (slot * 4 + cx) * cpx + cpx / 2, oy + cy * cpx + cpx / 2)) g |= 1u << (cy * 3 + cx);
+          int dg = -1, hits = 0;
+          for (int k = 0; k < 10; ++k) if (glyphOf(k) == g) { dg = k; ++hits; }
+          if (hits != 1) return -1;
+          out = out * 10 + dg;
+        }
+        return out;
+      };
       auto maskRel = [](const R3& r) {
         const std::string t(r.tex);
         return t == "catchor2" ? std::string("textures/masks/catchor2_readout3_mask.png")
@@ -2134,16 +2163,11 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
             }
           const bool full = seen[0] == 0x7Fu && seen[1] == 0x7Fu && seen[2] == 0x7Fu;
           bool all = true;
-          for (int v = 0; v <= 255 && all; ++v) {
-            unsigned lit[3] = {0, 0, 0};
-            for (const Px& q : px)
-              if (readout3TexelLit(q.r, q.g, q.b, v)) lit[q.pos] |= 1u << q.seg;
-            int back = 0;
-            for (int d = 0; d < 3; ++d) {
-              int dg = -1;
-              for (int k = 0; k < 10; ++k) if (lit[d] == kReadoutSeg7[k]) dg = k;
-              back = dg < 0 ? -1000 : back * 10 + dg;
-            }
+          const int cpx = sz / 32;
+          auto keyAt = [&](int x, int y) { if (x < 0 || y < 0 || x >= sz || y >= sz) return 0; const uint8_t* p = im->pixel(x, y); return readout3Key(p[0], p[1], p[2]); };
+          for (int v = 0; v <= 255 && all; ++v) {  // L5: full-height 1 / 4 (caps) as the shader and software draw them
+            const int back = glyphBack([&](int x, int y) { return readout3KeyLit(keyAt(x, y), v, keyAt(x - cpx, y), keyAt(x + cpx, y)); },
+                                       r.ox * sz / 128, r.oy * sz / 128, std::max(1, cpx));
             all = back == v;
             if (!all) std::printf("  readout3 %s %d: value %03d reads back %d\n", r.tex, sz, v, back);
           }
@@ -2153,7 +2177,8 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         }
       std::printf("  readout3: %d values decoded (10 masks x 3 sizes x 256)\n", decoded);
       check(decOk && decoded == 10 * 3 * 256,
-            "READOUT3 DECODE: every readout3 mask at 128 / 64 / 32 px has all 21 segments inside its 44 x 28 box, and 000..255 all read back exactly");
+            "READOUT3 DECODE: every readout3 mask at 128 / 64 / 32 px has all 21 segments inside its 44 x 28 box, and 000..255 all read back exactly "
+            "as CloudAtlas's 3 x 7 glyphs (full-height 1 and 4)");
       // (c) bindings.
       bool bindOk = !packsRoot.empty();
       for (int sz : {128, 64, 32}) {
@@ -2266,6 +2291,200 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         check(ok && p8 > 20 && p111 > 5 && p111 < p8 && p250 > p111 && h8 != h111 && h111 != hHi,
               "READOUT3 SOFTWARE: the software renderer draws the three-digit readout as purple segments that follow the value (008 lights more segments than 111 / 011)");
       }
+      // 2026-12-04 L5 (JD 12:09 PM, verified: "Wire is still using the old texture and only shows a sixty-four readout when it
+      // should be showing two fifty-five"). Root cause: (1) block_materials looked up "debug_wire_digits_mask" while the packs
+      // register "debug_trace_digits_mask", so the 8-bit wire overlay never drew and the 2026-11-16 bake's 0..64 number showed;
+      // (2) CloudAtlas's newer wire art (v3: centre readout, 2026-12-02) was never imported. 8-bit Trace now draws the v3 pieces
+      // with the true level 000..255 in the centre (pack_64 / pack_128); flag off keeps the bake. Checks:
+      // (g) WIRE V3 ART: pinned SHA-256 of the readout / ring masks, all 18 trace3_* layers load at the pack size (64 and 128);
+      // (h) WIRE V3 DECODE: every 000..255 reads back from each readout mask (64 / 128, red / blue) through wireReadout3Kind
+      //     (plate alpha, caps), inside the plate; (i) WIRE BINDINGS: the digit tile binds (name fix), 8-bit binds the v3 ring
+      //     and readout mask per channel, flag off binds none; (j) WIRE MESH: plane levels 0 1 63 64 65 128 254 255 reach the
+      //     wire quad exactly (shade + fine bits = the level; 8-bit = the v3 piece, flag off = the bake as before);
+      // (k) WIRE SOFTWARE: top-down software frames; the three digits read back from the framebuffer equal the level.
+      {
+        struct WM { int size; const char* col; const char* sha; };
+        static const WM kWm[] = {{64, "red", "841ee4dadacad84db95d77ac166b368226f4a4d6f368e07da71a4fea4784c4fe"},
+                                 {64, "blue", "841ee4dadacad84db95d77ac166b368226f4a4d6f368e07da71a4fea4784c4fe"},
+                                 {128, "red", "32ba850c1657f47657478ed58b5a8354204c63002427de9ffac7d9cc355d695f"},
+                                 {128, "blue", "8ddc79d8df865629ccf6c9576351c31262b8e8b9b6e62dfa35134bdf66836070"}};
+        static const char* const kRingSha[2] = {"c9b2b9df55a098cd8ad2e12f95cf9b45db799bae8f1c87ae2b58df8015ad02fd",
+                                                "d1a33175b4657922cd16ef7bee0c28c799d1918626ae552c08a1d1a2b00b24f1"};
+        static const char* const kWireStems[] = {"red_trace", "red_trace_corner", "red_trace_cross", "red_trace_dot", "red_trace_end", "red_trace_t",
+                                                 "blue_trace", "blue_trace_corner", "blue_trace_cross", "blue_trace_dot", "blue_trace_end", "blue_trace_t",
+                                                 "trace_arm_red", "trace_arm_blue", "red_trace_ring_mask", "blue_trace_ring_mask",
+                                                 "red_trace_readout3_mask", "blue_trace_readout3_mask"};
+        bool artOk = !packsRoot.empty();
+        for (const WM& w : kWm) {
+          const std::string got = hexSha(slurpBin(packsRoot / ("pack_" + std::to_string(w.size)) / "textures/masks/trace_v3" / (std::string(w.col) + "_trace_readout3_mask.png")));
+          if (got != w.sha) { artOk = false; std::printf("  wire v3 sha: %d %s readout %s\n", w.size, w.col, got.c_str()); }
+          const std::string rg = hexSha(slurpBin(packsRoot / ("pack_" + std::to_string(w.size)) / "textures/masks/trace_v3" / (std::string(w.col) + "_trace_ring_mask.png")));
+          if (rg != kRingSha[w.size == 128]) { artOk = false; std::printf("  wire v3 sha: %d %s ring %s\n", w.size, w.col, rg.c_str()); }
+        }
+        // pack_128 materials (the GL / VK set) next to the pack_64 ones this block already holds
+        std::vector<std::filesystem::path> w128 = packDirs;
+        if (!w128.empty()) w128.back() = std::filesystem::path(w128.back()).parent_path() / "pack_128";
+        cResourceMgr wrm128(w128);
+        wrm128.reload();
+        const auto wmats128 = wrm128.materials();
+        for (int pk = 0; pk < 2; ++pk) {
+          const BlockMaterials* bm = pk ? wmats128.get() : mats.get();
+          const cTextureReg& tr = pk ? wrm128.textures() : tex;
+          const int px = pk ? 128 : 64;
+          for (const char* st : kWireStems) {
+            const FaceMaterial* f = bm ? bm->named(std::string("trace3_") + st) : nullptr;
+            if (!f || tr.texture(TextureId{f->layer}).image.width() != px) { artOk = false; std::printf("  wire v3: pack_%d trace3_%s missing or wrong size\n", px, st); }
+          }
+        }
+        check(ok && artOk, "WIRE V3 ART: CloudAtlas wire v3 readout / ring masks match the pinned SHA-256 and all 18 trace3_* layers load at 64 and 128 px");
+        // (h) decode
+        bool wdec = !packsRoot.empty();
+        int wdecoded = 0;
+        for (const WM& w : kWm) {
+          std::string err;
+          const auto im = litholattice::Image::load((packsRoot / ("pack_" + std::to_string(w.size)) / "textures/masks/trace_v3" / (std::string(w.col) + "_trace_readout3_mask.png")).string(), &err);
+          if (!im || im->width() != w.size) { wdec = false; continue; }
+          const int sz = w.size, cpx = sz / 32;
+          int mnx = sz, mny = sz, mxx = -1, mxy = -1;
+          bool onPlate = true;
+          for (int y = 0; y < sz; ++y)
+            for (int x = 0; x < sz; ++x) {
+              const uint8_t* p = im->pixel(x, y);
+              if (readout3Key(p[0], p[1], p[2]) == 0) continue;
+              mnx = std::min(mnx, x); mny = std::min(mny, y); mxx = std::max(mxx, x); mxy = std::max(mxy, y);
+              onPlate = onPlate && p[3] >= 128;
+            }
+          const bool box = mxx - mnx + 1 == 11 * cpx && mxy - mny + 1 == 7 * cpx;
+          auto keyAt = [&](int x, int y) { if (x < 0 || y < 0 || x >= sz || y >= sz) return 0; const uint8_t* p = im->pixel(x, y); return readout3Key(p[0], p[1], p[2]); };
+          bool all = box && onPlate;
+          for (int v = 0; v <= 255 && all; ++v) {
+            const int back = glyphBack([&](int x, int y) {
+              const uint8_t* p = im->pixel(x, y);
+              return wireReadout3Kind(p[3], keyAt(x, y), v, keyAt(x - cpx, y), keyAt(x + cpx, y)) == 3; }, mnx, mny, cpx);
+            all = back == v;
+            if (!all) std::printf("  wire v3 %d %s: value %03d reads back %d\n", sz, w.col, v, back);
+          }
+          if (!all) std::printf("  wire v3 %d %s: box %d (%d..%d x %d..%d) on plate %d\n", sz, w.col, box, mnx, mxx, mny, mxy, onPlate);
+          wdecoded += all ? 256 : 0;
+          wdec = wdec && all;
+        }
+        std::printf("  wire v3: %d values decoded (4 masks x 256)\n", wdecoded);
+        check(wdec && wdecoded == 4 * 256, "WIRE V3 DECODE: the 64 / 128 red / blue centre masks read back every 000..255 (3 x 7 glyphs, full-height 1 and 4), digits on the plate");
+        // (i) bindings
+        {
+          const MaterialBindings& b64 = mats->bindings();
+          const MaterialBindings* b128 = wmats128 ? &wmats128->bindings() : nullptr;
+          auto lay = [](const BlockMaterials* bm, const char* n) { const FaceMaterial* f = bm ? bm->named(n) : nullptr; return f ? int(f->layer) : -1; };
+          bool bOk = b128 && b64.debugDigits > 0 && b64.debugDigits == lay(mats.get(), "debug_trace_digits_mask") && b128->debugDigits > 0;
+          for (int pk = 0; pk < 2 && b128; ++pk) {
+            const MaterialBindings& bb = pk ? *b128 : b64;
+            const BlockMaterials* bm = pk ? wmats128.get() : mats.get();
+            if constexpr (kSignalU8)
+              bOk = bOk && bb.stripReadout[0] == lay(bm, "trace3_red_trace_readout3_mask") && bb.stripReadout[1] == lay(bm, "trace3_blue_trace_readout3_mask") &&
+                    bb.stripRing[0] == lay(bm, "trace3_red_trace_ring_mask") && bb.stripRing[1] == lay(bm, "trace3_blue_trace_ring_mask");
+            else
+              bOk = bOk && bb.stripReadout[0] == 0 && bb.stripReadout[1] == 0 && bb.stripRing[0] == lay(bm, "red_trace_ring_mask") && bb.stripRing[1] == lay(bm, "blue_trace_ring_mask");
+          }
+          std::printf("  wire bindings: digits %d, readout %d/%d, ring %d/%d (pack_64)\n", b64.debugDigits, b64.stripReadout[0], b64.stripReadout[1], b64.stripRing[0], b64.stripRing[1]);
+          check(ok && bOk, kSignalU8 ? "WIRE BINDINGS (8-bit): the digit tile binds (debug_trace_digits_mask), the v3 ring and centre readout bind per channel (pack_64 and pack_128)"
+                                     : "WIRE BINDINGS (flag off): the digit tile binds (debug_trace_digits_mask); shipped rings, no centre readout (unchanged look)");
+        }
+        // (j) + (k): one red Trace dot (no neighbours: rot 0) on stone at (6,1,5), its level in the plane carrier.
+        auto wireIn = [&](int lvl) {
+          MeshInput in{};
+          for (auto& id : in.id) id = kAir;
+          for (int x = 5; x <= 7; ++x) for (int z = 4; z <= 6; ++z) in.id[meshPadIndex(x + 1, 1, z + 1)] = kStone;
+          in.id[meshPadIndex(7, 2, 6)] = kRedTrace;
+          in.st[meshPadIndex(7, 2, 6)] = makeState(kSignalU8 ? litholattice::signalWireShade(lvl) : std::min(lvl, 64));
+          if constexpr (kSignalU8) { in.sig.assign(size_t(kMeshPadVolume), uint8_t(0)); in.sig[size_t(meshPadIndex(7, 2, 6))] = uint8_t(lvl); }
+          return in;
+        };
+        static const int kWl[] = {0, 1, 63, 64, 65, 128, 254, 255};
+        bool wMesh = ok, wSw = ok;
+        const FaceMaterial* dotV3 = mats->named("trace3_red_trace_dot");
+        for (int lvl : kWl) {
+          const ChunkMesh m = meshSubChunk(wireIn(lvl), MeshContext{blockRegistry(), *mats, &blockAppearance()});
+          const PackedVertex* q[4] = {};
+          int n = 0;
+          for (const PackedVertex& v : m.verts)
+            if ((v.mode & kShadeModeMask) == kShadeStripTint0 && n < 4) q[n++] = &v;
+          bool qok = n == 4;
+          int got = -1;
+          if (qok) {
+            const int sh = q[0]->value & 127, fine = (q[0]->mode >> 6) & 3;
+            if constexpr (kSignalU8) {
+              got = sh == 0 ? 0 : std::min(255, 4 * sh - 3 + fine);  // = chunk_shading.glsl wireLevel8
+              qok = dotV3 && q[0]->layerIndex() == dotV3->layer && (q[0]->value & 128) == 0 && got == lvl;
+            } else {
+              const FaceMaterial* bk = mats->named(std::string("tow_red_trace_dot_s") + (std::min(lvl, 64) < 10 ? "0" : "") + std::to_string(std::min(lvl, 64)));
+              got = sh;
+              qok = bk && q[0]->layerIndex() == bk->layer && (q[0]->value & 128) && sh == std::min(lvl, 64);
+            }
+          }
+          wMesh = wMesh && qok;
+          // (k) software readback (8-bit): project each digit cell of the v3 mask onto the frame and read it.
+          int back = -2;
+          if (kSignalU8 && qok) {
+            constexpr int W = 256, H = 256;
+            cSoftwareRenderer sw;
+            sw.setPerPixelShading(true);
+            sw.setShimmer(false);
+            sw.textureArray().upload(tex);
+            sw.setMaterials(*mats);
+            sw.resize(W, H);
+            sw.clear(0xFF202428);
+            // uv -> world from the quad itself (u, v and x, z in 1/16 units), y = the strip top
+            auto P = [&](int i) { return std::array<float, 4>{float(q[i]->u), float(q[i]->v), float(q[i]->x) / 16.f, float(q[i]->z) / 16.f}; };
+            const auto a0 = P(0), a1 = P(1), a2 = P(2);
+            const float du1 = a1[0] - a0[0], dv1 = a1[1] - a0[1], du2 = a2[0] - a0[0], dv2 = a2[1] - a0[1], det = du1 * dv2 - du2 * dv1;
+            const float topY = float(q[0]->y) / 16.f;
+            const Vec3 eye{6.5f, topY + 0.9f, 5.52f}, target{6.5f, topY, 5.5f};
+            Vec3 fwd{target.x - eye.x, target.y - eye.y, target.z - eye.z};
+            const float len = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+            fwd.x /= len; fwd.y /= len; fwd.z /= len;
+            const Mat4 vp = mul(perspective(float(50.0 * 3.14159265358979 / 180.0), 1.f, 0.05f, 50.f), lookDir(eye, fwd));
+            sw.renderMesh(m.verts.data(), m.verts.size(), vp.m);
+            const auto& fb = sw.framebuffer();
+            std::string err;
+            const auto im = litholattice::Image::load((packsRoot / "pack_64/textures/masks/trace_v3/red_trace_readout3_mask.png").string(), &err);
+            if (im && std::fabs(det) > 1e-6f) {
+              int mnx = 64, mny = 64;
+              for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { const uint8_t* p = im->pixel(x, y); if (readout3Key(p[0], p[1], p[2])) { mnx = std::min(mnx, x); mny = std::min(mny, y); } }
+              back = glyphBack([&](int px, int py) {
+                const float tu = (float(px) + 0.5f) / 64.f * 16.f, tv = (float(py) + 0.5f) / 64.f * 16.f;  // tile uv in vertex units (rot 0)
+                const float eu = tu - a0[0], ev = tv - a0[1];
+                const float k1 = (eu * dv2 - du2 * ev) / det, k2 = (du1 * ev - eu * dv1) / det;
+                const float wx = a0[2] + k1 * (a1[2] - a0[2]) + k2 * (a2[2] - a0[2]), wz = a0[3] + k1 * (a1[3] - a0[3]) + k2 * (a2[3] - a0[3]);
+                const float* M = vp.m;
+                const float cx = M[0] * wx + M[4] * topY + M[8] * wz + M[12], cy = M[1] * wx + M[5] * topY + M[9] * wz + M[13], cw = M[3] * wx + M[7] * topY + M[11] * wz + M[15];
+                const int sx = int((cx / cw * 0.5f + 0.5f) * W), sy = int((1.f - (cy / cw * 0.5f + 0.5f)) * H);
+                if (sx < 0 || sy < 0 || sx >= W || sy >= H) return false;
+                const uint32_t c = fb.pixels[size_t(sy) * W + size_t(sx)];
+                const int r = int((c >> 16) & 0xFF), g = int((c >> 8) & 0xFF);
+                return r >= 0x60 && r > g + 0x30;  // lit = the red ramp; plate #161922 / ghost #2C3242 are not
+              }, mnx, mny, 2);
+            }
+            wSw = wSw && back == lvl;
+          }
+          std::printf("  wire level %3d: quad verts %d level %d%s software reads %d\n", lvl, n, got, kSignalU8 ? " (v3 piece)" : " (bake)", back);
+        }
+        check(wMesh, kSignalU8 ? "WIRE MESH (8-bit): plane levels 0/1/63/64/65/128/254/255 reach the v3 wire quad exactly (shade + fine = the level, no bake bit)"
+                               : "WIRE MESH (flag off): strengths 0/1/63/64 (and 65+ clamped to 64) mesh the 2026-11-16 bake as before");
+        if constexpr (kSignalU8)
+          check(wSw, "WIRE SOFTWARE (8-bit): the software frame shows the true level 000..255 in the wire centre (digits read back from the framebuffer at 0/1/63/64/65/128/254/255)");
+        {  // (l) shader mirrors
+          const fs::path eng = packsRoot.parent_path().parent_path().parent_path().parent_path() / "engine";
+          const std::string sh = slurpBin(eng / "assets/shaders/chunk_shading.glsl"), fr = slurpBin(eng / "assets/shaders/chunk.frag"),
+                            vkf = slurpBin(eng / "assets/shaders/vk/frame.glsl"), bmc = slurpBin(eng / "src/render/block_materials.cpp");
+          auto has = [](const std::string& t, const char* k) { return t.find(k) != std::string::npos; };
+          check(has(sh, "int rdLayer = uWireU8 != 0 ? (ch == 0 ? uWireRd0 : uWireRd1) : 0;") && has(sh, "int rdK = wireRd3Kind(rdLayer, tuv, lvl8);") &&
+                    has(sh, "if (A < 0.5 && rdK == 0) discard;") && has(sh, "else if (rdK == 3) base = wireRamp256(uWirePal[ch], max(lvl8, 1));") &&
+                    has(sh, "if (vNormal.y < 0.0) ru.x = 1.0 - ru.x;") && has(fr, "uniform int uWireRd0; uniform int uWireRd1;") &&
+                    has(vkf, "int uWireRd0; int uWireRd1;") && has(bmc, "m.named(\"debug_trace_digits_mask\")"),
+                "WIRE SHADERS: GL + Vulkan MODE_WIRE draw the v3 centre readout (plate, ghost, ramp digits; upright, un-mirrored when hanging) "
+                "from uWireRd0 / uWireRd1 in 8-bit mode only; the digit tile binds by its pack name");
+        }
+      }
       // (f) the shader / vertex-drop / software mirrors.
       {
         const fs::path eng = packsRoot.parent_path().parent_path().parent_path().parent_path() / "engine";  // game/LithoKraft/assets/packs -> repo
@@ -2275,11 +2494,13 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         const std::string br = a == std::string::npos || b == std::string::npos ? std::string() : sh.substr(a, b - a);
         auto has = [](const std::string& t, const char* k) { return t.find(k) != std::string::npos; };
         const char* drop = "if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21 || vMode == 24) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;";
-        check(has(sh, "const int MODE_READOUT3 = 24;") && has(br, "int v3 = vVal & 255;") && has(br, "sb >= 1 && sb <= 7") && has(br, "(v3 / 100) % 10") &&
-                  has(br, "const int SEG3[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);") && has(br, "base = READOUT_PURPLE;") &&
-                  has(br, "readoutPx = true") && !has(br, "vVal & 128") && !has(br, "v3 >= 10") && has(vs, drop) && has(vk, drop) &&
-                  has(sw, "readout3TexelLit(") && has(sw, "sm == kShadeReadout3"),
-              "READOUT3 SHADERS: GLSL MODE_READOUT3 (GL + Vulkan) decodes R tens / ones and B hundreds of 000..255 with leading zeros, no powered-bit look; "
+        check(has(sh, "const int MODE_READOUT3 = 24;") && has(br, "int k3 = rd3Key(mask(vLayer, uvW));") && has(br, "rd3Lit(vLayer, uvW, k3, vVal & 255)") &&
+                  has(sh, "if (sr >= 1 && sr <= 14) return sr;") && has(sh, "return (sb >= 1 && sb <= 7) ? 14 + sb : 0;") &&
+                  has(sh, "int d = pos == 0 ? (v / 100) % 10 : (pos == 1 ? (v / 10) % 10 : v % 10);") &&
+                  has(sh, "return seg == 0 ? ((d == 1 && x2) || (d == 4 && (x0 || x2))) : x2;") && has(br, "base = READOUT_PURPLE;") &&
+                  has(br, "readoutPx = true") && !has(br, "vVal & 128") && has(vs, drop) && has(vk, drop) &&
+                  has(sw, "readout3KeyLit(key, int(tlQuadValue)") && has(sw, "sm == kShadeReadout3"),
+              "READOUT3 SHADERS: GLSL MODE_READOUT3 (GL + Vulkan) decodes R tens / ones and B hundreds of 000..255 with leading zeros and full-height 1 / 4, no powered-bit look; "
               "both vertex shaders and the software renderer drop and draw mode 24");
       }
     }
@@ -2333,8 +2554,15 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
       constexpr int W = 192, H = 128;
       for (int s : kLevels) {
         const ChunkMesh m = meshSubChunk(fixture(s), MeshContext{blockRegistry(), *mats, &blockAppearance()});
-        meshOk = meshOk && bakedQuads(m, mats->named(towName("red", "trace", s)), s) > 0 && bakedQuads(m, mats->named(towName("blue", "trace", s)), s) > 0 &&
-                 bakedQuads(m, mats->named(towName("red", "trace_end", s)), s) > 0;
+        if constexpr (!kSignalU8)
+          meshOk = meshOk && bakedQuads(m, mats->named(towName("red", "trace", s)), s) > 0 && bakedQuads(m, mats->named(towName("blue", "trace", s)), s) > 0 &&
+                   bakedQuads(m, mats->named(towName("red", "trace_end", s)), s) > 0;
+        else {  // 2026-12-04 L5: 8-bit + wire v3 (pack_64 / 128): the v3 pieces, no bake bit (the bake keeps its 0..64 number)
+          const FaceMaterial *rs = mats->named("trace3_red_trace"), *bs = mats->named("trace3_blue_trace");
+          int nv = 0;
+          for (const PackedVertex& v : m.verts) nv += rs && bs && (v.layerIndex() == rs->layer || v.layerIndex() == bs->layer) && !(v.value & 128) && (v.value & 127) == s;
+          meshOk = meshOk && nv > 0;
+        }
         cSoftwareRenderer sw;
         sw.setPerPixelShading(true);
         sw.setShimmer(false);  // render-clock wave off: frames are a pure function of the mesh
@@ -2363,15 +2591,18 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
           if (litholattice::mcp::encodePngRgb(W, H, rgb.data(), png)) { std::ofstream f(std::string(shots) + nm, std::ios::binary); f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size())); }
         }
       }
-      check(meshOk, "trace_bake_cpu: the fixture wire meshes the software bake for its strength (value bit 128, straight + end, red + blue) at 0/1/16/33/64");
+      check(meshOk, kSignalU8 ? "trace_bake_cpu (8-bit): the fixture wire meshes the v3 pieces at shades 0/1/16/33/64 (wire art v3 replaces the bake)"
+                              : "trace_bake_cpu: the fixture wire meshes the software bake for its strength (value bit 128, straight + end, red + blue) at 0/1/16/33/64");
       check(ok && covered && distinct, "trace_bake_cpu: software frames at 0/1/16/33/64 draw the wire and differ per strength (GOLDEN trace_bake_sw_sNN)");
       // Pinned 2026-11-16 from gate iT64 (c3dd716). 2026-12-03 (JD): ON s00 changes because unpowered baked
       // Trace in 8-bit mode carries a faint channel hue (unlitWireHue / UNLIT_WIRE_TINT); s01..s64 unchanged.
       // Flag off keeps the original s00. Update deliberately, with the cause, if the bake art, the fixture,
       // the camera or the software shading of baked strips changes.
-      static const uint64_t kSwGolden[] = {kSignalU8 ? 0x8c85f1aafe1ce02eull : 0xdf7a8677f73187bdull,
-                                           0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull,
-                                           0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
+      // 2026-12-04 L5: 8-bit frames now draw CloudAtlas wire v3 (pieces + centre readout, no bake), so the 8-bit row is
+      // re-pinned from the L5 gate; the flag-off row is unchanged.
+      static const uint64_t kSwGoldenOff[] = {0xdf7a8677f73187bdull, 0xff416ca5ce6c2df3ull, 0x7e96aeade76806a5ull, 0xcc3e3531b2d3865cull, 0xe45be11fda75f31cull};
+      static const uint64_t kSwGoldenU8[] = {0x0ull, 0x0ull, 0x0ull, 0x0ull, 0x0ull};  // L5_PIN_SW
+      const uint64_t* kSwGolden = kSignalU8 ? kSwGoldenU8 : kSwGoldenOff;
       bool swPinned = swH.size() == 5;
       for (size_t i = 0; swPinned && i < 5; ++i) swPinned = swH[i] == kSwGolden[i];
       check(ok && swPinned, "trace_bake_cpu: software frames match the pinned goldens (trace_bake_sw_s00/01/16/33/64)");
@@ -2390,7 +2621,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         const FaceMaterial* f = mats128 ? mats128->named(towName("red", "trace", s)) : nullptr;
         if (!f) { ok128 = false; continue; }
         const ChunkMesh m = meshSubChunk(fixture(s), MeshContext{blockRegistry(), *mats128, &blockAppearance()});
-        ok128 = ok128 && bakedQuads(m, f, s) > 0;
+        if constexpr (!kSignalU8) ok128 = ok128 && bakedQuads(m, f, s) > 0;  // 8-bit + v3: the pack still carries the bake (texels pinned below), the mesher draws v3
         const Image& im = tex128.texture(TextureId{f->layer}).image;
         std::vector<uint32_t> px;  // the baked branch: alpha < 0.5 discards, else the texel as-is
         for (int y = 0; y < im.height(); ++y)

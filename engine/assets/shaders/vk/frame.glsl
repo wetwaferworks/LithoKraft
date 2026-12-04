@@ -12,6 +12,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
   int uAnimStart[MAX_ANIMS]; int uAnimLen[MAX_ANIMS]; float uAnimMs[MAX_ANIMS];
   int uAnimSeq[64];
   int uDot[2]; int uDigits; int uWireU8;  // uWireU8: 8-bit Trace wires (stage 7), the first of the former digits pad ints
+  int uWireRd0; int uWireRd1;  // 2026-12-04 (JD, CloudAtlas wire v3): centre readout3 mask, red / blue (0 = none); the last two former pad ints
   vec4 uPulse;  // x = ground-pulse time (s), y = ground-pulse on (wafer ground pulse, JD 2026-10-11), z = heartbeat bloom gain (0.0.1.53 [C53-3] (Proposed by JD, Built by Cortana))
   vec4 uTrace;  // x = ground-trace time (s), y = ground-trace on (wafer ground traces, JD 2026-10-11)
   int uLeafGlow[4]; int uTwinkle;

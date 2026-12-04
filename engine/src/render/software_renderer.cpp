@@ -238,6 +238,7 @@ static thread_local bool tlCullBack = false;
 static thread_local uint8_t tlQuadMode = 0;
 static thread_local uint8_t tlQuadValue = 0;
 static thread_local uint8_t tlQuadFine = 0;  // 2026-12-04: vertex mode bits 6..7 (kShadeReadout3: bit 0 = lit)
+static thread_local uint8_t tlQuadRotFace = 0;  // 2026-12-04 L5: PackedVertex::faceAo (face bits 0..2, rot bits 5..6) for the wire centre readout
 // Cortana 2026-10-15 1755 [ENGINE]: blended chunk pass filter for renderMesh's per-pixel
 // path: -1 every quad, 0 opaque quads only, 1 kShadeAlphaBlend quads only.
 static thread_local int8_t tlBlendPass = -1;
@@ -1373,9 +1374,51 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
   auto readoutLit = [](const FragmentInput& f) -> bool {
     if (!f.texData || f.varyings.layer >= f.texLayers) return false;
     const uint32_t tx = uint32_t(swTile(f.varyings.u) * f.texScale) & f.texMask, ty = uint32_t(swTile(f.varyings.v) * f.texScale) & f.texMask;
-    const uint32_t mk = f.texData[size_t(f.varyings.layer) * f.texArea + swTexelIndex(f, tx, ty)];
+    const size_t base = size_t(f.varyings.layer) * f.texArea;
+    const uint32_t mk = f.texData[base + swTexelIndex(f, tx, ty)];
     const int r = int((mk >> 16) & 0xFF), g = int((mk >> 8) & 0xFF), b = int(mk & 0xFF);
-    return tlQuadMode == kShadeReadout3 ? readout3TexelLit(r, g, b, int(tlQuadValue)) : readout2TexelLit(r, g, int(tlQuadValue & 127));
+    if (tlQuadMode != kShadeReadout3) return readout2TexelLit(r, g, int(tlQuadValue & 127));
+    // 2026-12-04 L5: full-height 1 and 4 (caps) need the glyph column: keys one digit cell (tile / 32) left and right.
+    const uint32_t cell = std::max<uint32_t>(1u, uint32_t(f.texScale) / 32u), tile = uint32_t(f.texScale);
+    auto keyAt = [&](uint32_t x) { const uint32_t t = f.texData[base + swTexelIndex(f, x, ty)]; return readout3Key(int((t >> 16) & 0xFF), int((t >> 8) & 0xFF), int(t & 0xFF)); };
+    const int key = readout3Key(r, g, b);
+    return readout3KeyLit(key, int(tlQuadValue), tx >= cell ? keyAt(tx - cell) : 0, tx + cell < tile ? keyAt(tx + cell) : 0);
+  };
+  // 2026-12-04 L5 (JD: wire showed the 0..64 number; CloudAtlas wire v3): Trace centre readout, the CPU mirror of
+  // chunk_shading.glsl wireRd3Kind. 0 = off the plate, else the colour to draw (plate RING_BACK, unlit ghost RING_UNLIT,
+  // lit = the 256-step ramp at max(level, 1)). Sampled in the unrotated tile UV; the hanging (-Y) face un-mirrors U.
+  auto wireReadout = [this](const FragmentInput& f, bool blue, int lvl, uint32_t& out) -> bool {
+    const int layer = wireRd_[blue ? 1 : 0];
+    if (layer <= 0 || !f.texData || uint32_t(layer) >= f.texLayers) return false;
+    float u = swTile(f.varyings.u), v = swTile(f.varyings.v);
+    const int rot = (4 - ((tlQuadRotFace >> 5) & 3)) & 3;  // rotUV(uvW, (4 - gRot) & 3)
+    float ru = u, rv = v;
+    if (rot == 1) { ru = v; rv = 1.f - u; } else if (rot == 2) { ru = 1.f - u; rv = 1.f - v; } else if (rot == 3) { ru = 1.f - v; rv = u; }
+    if (std::fabs(ru - 0.5f) >= 0.25f || std::fabs(rv - 0.5f) >= 0.25f) return false;
+    if ((tlQuadRotFace & 7) == 3) ru = 1.f - ru;  // -Y face mirrors U
+    const uint32_t tile = uint32_t(f.texScale), cell = std::max<uint32_t>(1u, tile / 32u);
+    const uint32_t tx = std::min(tile - 1, uint32_t(ru * float(tile))), ty = std::min(tile - 1, uint32_t(rv * float(tile)));
+    const size_t base = size_t(layer) * f.texArea;
+    auto at = [&](uint32_t x) { return f.texData[base + swTexelIndex(f, x, ty)]; };
+    auto key = [](uint32_t t) { return readout3Key(int((t >> 16) & 0xFF), int((t >> 8) & 0xFF), int(t & 0xFF)); };
+    const uint32_t mk = at(tx);
+    const int k = key(mk);
+    const int kind = wireReadout3Kind(int(mk >> 24), k, lvl, tx >= cell ? key(at(tx - cell)) : 0, tx + cell < tile ? key(at(tx + cell)) : 0);
+    if (kind == 0) return false;
+    if (kind == 1) out = 0xFF161922u;
+    else if (kind == 2) out = 0xFF2C3242u;
+    else {  // wireRamp256: two-entry blend of the 65-step ramp
+      const uint32_t* ramp = blue ? kBlueTraceRamp : kRedTraceRamp;
+      const int num = std::max(std::max(lvl, 1) * 64, 255), lo = num / 255;
+      const float w = float(num - lo * 255) / 255.f;
+      const uint32_t ca = ramp[lo], cb = ramp[std::min(lo + 1, 64)];
+      out = 0xFF000000u;
+      for (int sh = 16; sh >= 0; sh -= 8) {
+        const float a = float((ca >> sh) & 0xFF), c = float((cb >> sh) & 0xFF);
+        out |= uint32_t(a + (c - a) * w + 0.5f) << sh;
+      }
+    }
+    return true;
   };
   auto readoutShade = [](const FragmentInput& f, uint32_t shaded) -> uint32_t {
     const uint32_t tx = uint32_t(swTile(f.varyings.u) * f.texScale) & f.texMask, ty = uint32_t(swTile(f.varyings.v) * f.texScale) & f.texMask;
@@ -1648,16 +1691,22 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
           // with its 0-64 number; no traceTint on top. Strength = value & 127.
           const bool baked = strip && (tlQuadValue & 128) != 0;
           if (baked) fin.varyings.layer = s0->layer + uint32_t(bakedSwOff_);
+          // 2026-12-04 L5: 8-bit Trace with the v3 centre mask: the true level 000..255 (the plate survives the cutout).
+          uint32_t wireRdColor = 0;
+          const bool wireRd = strip && !baked && wireU8_ != 0 &&
+                              wireReadout(fin, tlQuadMode == kShadeStripTint1,
+                                          (tlQuadValue & 127) == 0 ? 0 : std::min(255, 4 * int(tlQuadValue & 127) - 3 + int(tlQuadFine & 3)), wireRdColor);
           if ((strip || tlQuadMode == kShadeCutout || tlQuadMode == kShadeLeaf) && fin.texData && fin.varyings.layer < fin.texLayers) {
             const uint32_t tx = uint32_t(swTile(fin.varyings.u) * fin.texScale) & fin.texMask, ty = uint32_t(swTile(fin.varyings.v) * fin.texScale) & fin.texMask;  // Cortana 2026-10-15 1705: swTile
             texel = fin.texData[fin.varyings.layer * fin.texArea + swTexelIndex(fin, tx, ty)];
-            if ((texel >> 24) < 128u) continue;  // discard: no colour, no depth write
+            if ((texel >> 24) < 128u && !wireRd) continue;  // discard: no colour, no depth write
           }
           const bool readoutQuad = tlQuadMode == kShadeReadout || tlQuadMode == kShadeReadout3;
           if (readoutQuad && !readoutLit(fin)) continue;  // 2026-12-04: not a lit segment: discard (no colour, no depth write)
           uint32_t color = shader(fin);
           if (readoutQuad) color = readoutShade(fin, color);
-          if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
+          if (wireRd) color = wireRdColor;
+          else if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
           else if (baked && wireU8_ != 0 && (tlQuadValue & 127) == 0) color = unlitWireHue(color, tlQuadMode == kShadeStripTint1);  // 2026-12-03 (JD): faint colour hue when unpowered
           else if ((tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) ||
                    tlQuadMode == kShadePalette128 || tlQuadMode == kShadePalette256) color = lampShade(fin, color);  // 2026-12-04 RGB128 / RGB256
@@ -1966,7 +2015,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
         sc[k][3] = out[k].c[3];
       }
       const bool cfx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
-      tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6);  // Cortana 2026-10-15 1350
+      tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6); tlQuadRotFace = verts[i].faceAo;  // Cortana 2026-10-15 1350
       for (int k = 1; k + 1 < outN; ++k)
         rasterizeTriangleShaded(sc[0], sc[k], sc[k + 1], &out[0].s, &out[k].s, &out[k + 1].s, shader, cfx);
       continue;
@@ -2005,7 +2054,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
     // baked params renderFrame supplied (direct renderMesh callers leave
     // groundFx_ zeroed, so their frames are unchanged).
     const bool fx = (verts[i].mode & kShadeModeMask) == kShadeGroundPulse;
-    tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6);  // Cortana 2026-10-15 1350
+    tlQuadMode = verts[i].mode & kShadeModeMask; tlQuadValue = verts[i].value; tlQuadFine = uint8_t(verts[i].mode >> 6); tlQuadRotFace = verts[i].faceAo;  // Cortana 2026-10-15 1350
     if (swP2(kP2Quad)) {  // Ginny (Argon) Pass 2 step 1: one setup + one row walk per quad
       const float* tv[2][3] = {{&screen[i*4], &screen[(i+1)*4], &screen[(i+2)*4]},
                                {&screen[i*4], &screen[(i+2)*4], &screen[(i+3)*4]}};
@@ -2018,7 +2067,7 @@ void cSoftwareRenderer::renderMesh(const PackedVertex* verts, size_t vertCount,
     rasterizeTriangleShaded(&screen[i*4], &screen[(i+2)*4], &screen[(i+3)*4],
                             &sv[0], &sv[2], &sv[3], shader, fx);
   }
-  tlQuadMode = 0; tlQuadValue = 0; tlQuadFine = 0;  // Cortana 2026-10-15 1350: entity/PBR passes shade plain
+  tlQuadMode = 0; tlQuadValue = 0; tlQuadFine = 0; tlQuadRotFace = 0;  // Cortana 2026-10-15 1350: entity/PBR passes shade plain
 }
 
 void cSoftwareRenderer::renderEntityVerts(const float* viewProj) {
@@ -2104,6 +2153,7 @@ void cSoftwareRenderer::setMaterials(const BlockMaterials& materials) {
   memMask_ = b.cellMask;  // 2026-10-31 Memor seg7
   bakedSwOff_ = b.stripBakedSwOffset;  // 2026-11-16 Trace on-wire bake
   wireU8_ = b.wireU8;
+  wireRd_ = b.stripReadout;  // 2026-12-04 wire v3 centre readout
 }
 
 int cSoftwareRenderer::loadShaders(const ShaderLibrary& /*shaders*/) {

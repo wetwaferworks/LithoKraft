@@ -37,7 +37,10 @@ BlockMaterials BlockMaterials::build(const cBlockReg& reg, const cTextureReg& te
     const auto all = textures.textures();
     for (size_t i = 1; i < all.size() && i < 65536; ++i)  // WaferBeta: was < 256 (pre CA-03 8-bit layers); 330 textures now
       if (!all[i].name.empty()) m.named_.emplace(all[i].name, FaceMaterial{uint16_t(i), {}, FaceMaterial::kNotAnimated});
-    if (const FaceMaterial* d = m.named("debug_wire_digits_mask")) m.bindings_.debugDigits = d->layer;
+    // 2026-12-04 (L5): the packs register the digit tile as debug_trace_digits_mask; the old lookup name never matched, so
+    // debugDigits stayed 0 and the 8-bit wire readout overlay (wireReadout3) never drew. Old name kept as a fallback.
+    if (const FaceMaterial* d = m.named("debug_trace_digits_mask")) m.bindings_.debugDigits = d->layer;
+    else if (const FaceMaterial* d2 = m.named("debug_wire_digits_mask")) m.bindings_.debugDigits = d2->layer;
     // 2026-11-16 (JD 3:07 PM): Trace on-wire readout, baked option A. tow_<stem>_sNN = GL/VK bake (ring +
     // number), tows_<stem>_sNN = software bake (number, no ring). Valid only if every tow_ has its tows_
     // at one constant layer offset (resources.json order); otherwise software keeps the GL/VK bake.

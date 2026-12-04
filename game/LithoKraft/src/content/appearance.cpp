@@ -1150,15 +1150,24 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
     sv = litholattice::signalWireShade(lvl);
     wireFine = litholattice::signalWireFine(lvl);
   }
+  const char* sfx = piece == WirePiece::Straight ? "" : piece == WirePiece::Corner ? "_corner" : piece == WirePiece::Cross ? "_cross"
+                  : piece == WirePiece::End ? "_end" : piece == WirePiece::T ? "_t" : "_dot";
+  char nm[48];
+  // 2026-12-04 L5 (JD: "Wire is still using the old texture and only shows a sixty-four readout"): with 8-bit Trace a pack
+  // that carries CloudAtlas's wire art v3 (trace3_* pieces + the centre readout3 mask, pack_64 / pack_128) draws those
+  // pieces through the shader path (ring + the true 000..255 in the centre) instead of the 2026-11-16 bake, whose texels
+  // carry the 0..64 number. Packs without v3 (pack_32) keep the bake. Flag off: unchanged (bake).
+  const FaceMaterial* v3 = nullptr;
+  if constexpr (kSignalU8) {
+    std::snprintf(nm, sizeof nm, "trace3_%s_trace%s", ch ? "blue" : "red", sfx);
+    v3 = cell.materials.named(nm);
+  }
   const FaceMaterial* baked = nullptr;
-  if (kBaked) {
-    const char* sfx = piece == WirePiece::Straight ? "" : piece == WirePiece::Corner ? "_corner" : piece == WirePiece::Cross ? "_cross"
-                    : piece == WirePiece::End ? "_end" : piece == WirePiece::T ? "_t" : "_dot";
-    char nm[48];
+  if (kBaked && !v3) {
     std::snprintf(nm, sizeof nm, "tow_%s_trace%s_s%02d", ch ? "blue" : "red", sfx, sv);
     baked = cell.materials.named(nm);
   }
-  const FaceMaterial& wm = baked ? *baked : cell.materials.wirePiece(cell.id, piece);
+  const FaceMaterial& wm = v3 ? *v3 : baked ? *baked : cell.materials.wirePiece(cell.id, piece);
   const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(baked ? (sv | 128) : (kSignalU8 ? sv : int(stValue(cell.state)))), uint8_t(wireFine)};
   if (hanging) out.face(cell, 3, clo, chi, wm, fl, (4 - rot) & 3);
   else out.face(cell, 2, lo, hi, wm, fl, rot);
@@ -1166,7 +1175,10 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
   // the strip climbs into the component: riser [6,0,0]-[10,3,1] at that edge (north-local, turned
   // to the port side), meeting the 2/16 slab pads at y 2..3 (full blocks: it just meets the face).
   if (portArms && !hanging)
-    if (const FaceMaterial* am = cell.materials.named(ch ? "trace_arm_blue" : "trace_arm_red"))
+    if (const FaceMaterial* am = [&]() -> const FaceMaterial* {  // 2026-12-04 L5: v3 risers with v3 pieces, else the shipped ones
+          const FaceMaterial* a3 = v3 ? cell.materials.named(ch ? "trace3_trace_arm_blue" : "trace3_trace_arm_red") : nullptr;
+          return a3 ? a3 : cell.materials.named(ch ? "trace_arm_blue" : "trace_arm_red");
+        }())
       for (int d = 0; d < 4; ++d) {
         if (!(portArms >> d & 1)) continue;
         for (int f = 0; f < 6; ++f) {
@@ -1190,6 +1202,11 @@ void cLithoKraftAppearance::bindMaterials(const BlockDef& def, const BlockModel&
         b.stripPalette[size_t(def.channel - 1)] = paletteRow;
         b.stripRing[size_t(def.channel - 1)] = model.mask("ring").value;
         b.stripDot[size_t(def.channel - 1)] = model.mask("dot").value;
+        // 2026-12-04 L5 (CloudAtlas wire v3, 8-bit only): the v3 ring (matches the v3 pieces) and the centre readout mask.
+        if constexpr (kSignalU8) {
+          if (model.masks.count("ring3")) b.stripRing[size_t(def.channel - 1)] = model.mask("ring3").value;
+          if (model.masks.count("readout3")) b.stripReadout[size_t(def.channel - 1)] = model.mask("readout3").value;
+        }
       }
       break;
     case SimRole::ColorLamp: {

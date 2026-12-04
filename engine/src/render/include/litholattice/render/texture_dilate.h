@@ -23,7 +23,7 @@ namespace litholattice {
 inline bool dilateSkipLayer(const std::string& name) {
   static const bool on = [] { const char* e = std::getenv("LL_MASK_NODILATE"); return !(e && e[0] == '0'); }();
   auto ends = [&](const char* s) { const size_t n = std::strlen(s); return name.size() >= n && name.compare(name.size() - n, n, s) == 0; };
-  return on && (ends("_ring_mask") || ends("_dot_mask"));
+  return on && (ends("_ring_mask") || ends("_dot_mask") || ends("_readout3_mask"));  // 2026-12-04: readout3 = index mask (wire v3 plate in alpha)
 }
 
 inline void dilateTransparentRGB(uint8_t* rgba, int w, int h) {

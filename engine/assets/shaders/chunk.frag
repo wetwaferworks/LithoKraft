@@ -26,6 +26,7 @@ const int MAX_ANIMS = 8;
 uniform int uAnimStart[MAX_ANIMS]; uniform int uAnimLen[MAX_ANIMS]; uniform float uAnimMs[MAX_ANIMS];
 uniform int uAnimSeq[64];
 uniform int uDot[2]; uniform int uDigits; uniform int uWireU8;
+uniform int uWireRd0; uniform int uWireRd1;  // 2026-12-04 (JD, CloudAtlas wire v3): centre readout3 mask, red / blue (0 = none)
 uniform int uLeafGlow[4]; uniform int uTwinkle;
 uniform int uTintMask[32];  // 2026-10-16 kShadeTraceTint mask layers  // 2026-10-16 crystal twinkle (kShadeLeaf)
 out vec4 frag;

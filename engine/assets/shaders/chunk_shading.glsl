@@ -198,6 +198,42 @@ vec3 wireRamp256(int row, int lvl) {
   vec3 ca = texelFetch(uPal, ivec2(lo, row), 0).rgb, cb = texelFetch(uPal, ivec2(min(lo + 1, 64), row), 0).rgb;
   return mix(ca, cb, w);
 }
+// 2026-12-04 (JD, CloudAtlas 8-bit digit system v2): three-digit seven-segment masks, shared by MODE_READOUT3 (components)
+// and the Trace centre readout. Mask: G = coverage (>= 0.5), R = 16 x (1..7) tens a..g / 16 x (8..14) ones a..g,
+// B = 16 x (1..7) hundreds a..g (R = 0). Key: 1..14 = R id, 15..21 = hundreds a..g, 0 = no segment. Always three digits,
+// leading zeros lit. Caps: 1 and 4 span the full glyph height; their extra cells are tagged a / d and light when the
+// digit is 1 (a and d, right cell) or 4 (a left and right cells, d right cell). A cell's column in its glyph comes from
+// its neighbours one digit cell (1/32 tile) left / right (same key = same segment). CPU mirror: readout_decode.h.
+int rd3Key(vec4 m) {
+  if (m.g < 0.5) return 0;
+  int sr = int(floor(m.r * 255.0 / 16.0 + 0.5)), sb = int(floor(m.b * 255.0 / 16.0 + 0.5));
+  if (sr >= 1 && sr <= 14) return sr;
+  return (sb >= 1 && sb <= 7) ? 14 + sb : 0;
+}
+bool rd3Lit(int layer, vec2 uv, int key, int v) {
+  const int SEGK[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);
+  int pos = key > 14 ? 0 : (key >= 8 ? 2 : 1);
+  int seg = key > 14 ? key - 15 : (key >= 8 ? key - 8 : key - 1);
+  int d = pos == 0 ? (v / 100) % 10 : (pos == 1 ? (v / 10) % 10 : v % 10);
+  if (((SEGK[d] >> seg) & 1) != 0) return true;
+  if ((d != 1 && d != 4) || (seg != 0 && seg != 3)) return false;
+  const float c = 1.0 / 32.0;
+  bool x0 = rd3Key(mask(layer, uv - vec2(c, 0.0))) != key, x2 = rd3Key(mask(layer, uv + vec2(c, 0.0))) != key;
+  return seg == 0 ? ((d == 1 && x2) || (d == 4 && (x0 || x2))) : x2;
+}
+// 2026-12-04 (JD: "Wire ... only shows a sixty-four readout when it should be showing two fifty-five"; CloudAtlas wire v3):
+// the Trace centre readout. 0 = not on the plate, 1 = plate (RING_BACK), 2 = unlit segment (RING_UNLIT ghost), 3 = lit.
+// The mask's alpha is the chamfered plate plus the N / S studs; sampled in the UNROTATED tile UV so the number stays
+// upright for every piece and rotation; the hanging strip's -Y face mirrors U, so the fetch un-mirrors it.
+int wireRd3Kind(int layer, vec2 tuv, int v) {
+  if (layer <= 0 || abs(tuv.x - 0.5) >= 0.25 || abs(tuv.y - 0.5) >= 0.25) return 0;
+  vec2 ru = tuv;
+  if (vNormal.y < 0.0) ru.x = 1.0 - ru.x;
+  vec4 rm = mask(layer, ru);
+  if (rm.a < 0.5) return 0;
+  int key = rd3Key(rm);
+  return key == 0 ? 1 : (rd3Lit(layer, ru, key, v) ? 3 : 2);
+}
 // The 8-bit readout: the TRUE 0..255 level as 1..3 purple LED digits from the debug digit tile (5 x 2 glyphs of 12 x 18
 // in 64ths, 12 px glyph + 1 px gap = 38 px for 3 digits, inside the 64 px tile), centred on the node over a dark plate
 // that covers the baked 0..64 number (plate half-size 21 x 11 px; the baked number's exact box is art, see the notes).
@@ -306,13 +342,20 @@ void main() {
     vec3 rc = mix(mix(RING_BACK, RING_UNLIT, m.g), CORE[ch], m.g * litA);
     float ra = max(m.g, m.b);
     float A = ra + a * (1.0 - ra);
-    if (A < 0.5) discard;
+    vec2 tuv = rotUV(uvW, (4 - gRot) & 3);                    // unrotated tile UV (as the ring)
+    // 2026-12-04 (JD, CloudAtlas wire v3): with 8-bit Trace and a bound centre mask the number is the true level 000..255.
+    int rdLayer = uWireU8 != 0 ? (ch == 0 ? uWireRd0 : uWireRd1) : 0;
+    int rdK = wireRd3Kind(rdLayer, tuv, lvl8);
+    if (A < 0.5 && rdK == 0) discard;
     base = (rc * ra + col * a * (1.0 - ra)) / max(A, 1e-4);
     a = 1.0;
-    vec2 tuv = rotUV(uvW, (4 - gRot) & 3);                    // unrotated tile UV (as the ring)
     // Quarter-mark dots (CloudAtlas dot mask: R = index x 64, G = coverage): dot k (0 N, 1 E,
     // 2 S, 3 W) lit when s >= 16 (k + 1), in the ring's lit colour.
-    if (uDot[ch] > 0) {
+    if (rdLayer > 0) {                                        // v3: the readout replaces the quarter dots
+      if (rdK == 1) base = RING_BACK;
+      else if (rdK == 2) base = RING_UNLIT;
+      else if (rdK == 3) base = wireRamp256(uWirePal[ch], max(lvl8, 1));
+    } else if (uDot[ch] > 0) {
       vec4 dm = mask(uDot[ch], tuv);
       float didx = floor(dm.r * 255.0 / 64.0 + 0.5);
       float dA = dm.g * step(16.0 * (didx + 1.0), fs);
@@ -320,7 +363,8 @@ void main() {
     }
     // DEBUG overlay (F3 only): the 0-64 number from the debug digit tile (5 x 2 glyphs of 12 x 18
     // at x = 12 col, y = 32 row, in 64ths), centred on the node with the halo.
-    if (uWireU8 != 0 && uDigits > 0) base = wireReadout3(base, tuv, lvl8);  // 8-bit Trace: always-on true 0..255 readout (replaces the F3 0..64 number)
+    if (rdLayer > 0) {}                                       // v3 centre readout drawn above
+    else if (uWireU8 != 0 && uDigits > 0) base = wireReadout3(base, tuv, lvl8);  // 8-bit Trace without v3 art (pack_32): true 0..255 over the debug digit tile
     else if (uDebug != 0 && uDigits > 0) {
       vec2 p = (tuv - 0.5) * 64.0;
       int tens = s / 10, ones = s - tens * 10;
@@ -453,14 +497,9 @@ void main() {
     // Mask (v2 readout3): G = coverage, R = 16 x (1..7) tens a..g / 16 x (8..14) ones a..g, B = 16 x (1..7) hundreds a..g.
     // Value = the full byte (vVal & 255); the lit flag rides in vVal bit 8 (vertex mode bit 6) and, like every readout, does
     // not change the colour. Leading zeros are lit (007, 064, 255). CPU mirror: readout_decode.h readout3TexelLit.
-    const int SEG3[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);
-    vec4 m = mask(vLayer, uvW);
-    int sr = int(floor(m.r * 255.0 / 16.0 + 0.5)), sb = int(floor(m.b * 255.0 / 16.0 + 0.5));
-    int v3 = vVal & 255;
-    int d3 = 0, b3 = -1;
-    if (sr >= 1 && sr <= 14) { bool ones3 = sr >= 8; d3 = ones3 ? v3 % 10 : (v3 / 10) % 10; b3 = ones3 ? sr - 8 : sr - 1; }
-    else if (sb >= 1 && sb <= 7) { d3 = (v3 / 100) % 10; b3 = sb - 1; }
-    if (m.g < 0.5 || b3 < 0 || ((SEG3[d3] >> b3) & 1) == 0) discard;
+    // 2026-12-04 L5: full-height 1 and 4 (caps, rd3Lit), as CloudAtlas's QA decodes them.
+    int k3 = rd3Key(mask(vLayer, uvW));
+    if (k3 == 0 || !rd3Lit(vLayer, uvW, k3, vVal & 255)) discard;
     base = READOUT_PURPLE;
     emissive = READOUT_EMISSIVE;
     readoutPx = true;
