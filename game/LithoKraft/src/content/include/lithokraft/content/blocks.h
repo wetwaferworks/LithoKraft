@@ -38,6 +38,8 @@ extern const BlockId kWatchor;  ///< B9 2026-11-12 (JD): Watchor, row B eye cube
 extern const BlockId kEdgeor;  ///< 2026-12-02: Edgeor, rising/falling/both 1-tick pulse
 extern const BlockId kIfOr;  ///< 2026-12-02: Iffor (display), id lithokraft:ifor, colourless compare, 64 or 0
 extern const BlockId kCountor;  ///< 2026-12-02: Countor, event-driven 0-64 counter
+extern const BlockId kColorLamp128;  ///< 2026-12-04: RGB128 colour lamp (Atari NTSC 128 LUT)
+extern const BlockId kColorLamp256;  ///< 2026-12-04: RGB256 colour lamp (VGA 256 LUT; tier byte 255)
 extern const BlockId kFusorSum;  ///< PlayN (JD): Fusor adder (old Fusor id = kFusor = Breakor)
 extern const BlockId kRedirectorSelect;  ///< 2026-11-04 (JD t4302u): Redirector (selected input -> front); kRedirector = Multiplexor
 extern const BlockId kRandor;  ///< 2026-10-31 (JD): random range block

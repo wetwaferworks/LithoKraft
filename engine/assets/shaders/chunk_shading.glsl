@@ -13,6 +13,7 @@ const int MODE_ALPHABLEND = 12;  // Cortana 2026-10-15 1900: kShadeAlphaBlend (E
 const int MODE_GROUND_PULSE = 16;  // mirror kShadeGroundPulse (renderer.h)
 const int MODE_LEAF = 17;
 const int MODE_DIGITS = 19, MODE_DIGITS_REP = 20, MODE_DIGITS_RND = 21;  // mirror kShadeDigits / kShadeDigitsRep (2026-10-31)
+const int MODE_LAMP128 = 22, MODE_LAMP256 = 23;  // mirror kShadePalette128 / kShadePalette256 (2026-12-04 RGB128 / RGB256)
 // B9 2026-11-12 (JD rule 11 Nov 10:42 PM): ONE shared, deeper, more readable, SOLID purple for every
 // component text / LED readout (MODE_READOUT: Catchor, Thresholdor, Dialor, Breakor, Fusor Sum, Memor,
 // Latchor, Randor; MODE_DIGITS*: Latchor / Repeator / Randor; MODE_CELLS: Memor). JD violet #A970FF
@@ -334,7 +335,20 @@ void main() {
         }
       }
     }
-    emissive = s > 0 ? 0.55 : 0.0;  } else if (vMode >= 5 && vMode <= 7) {                       // color lamp 16 / 32 / 64
+    emissive = s > 0 ? 0.55 : 0.0;
+  } else if (vMode == MODE_LAMP128 || vMode == MODE_LAMP256) {      // 2026-12-04 (JD): RGB128 / RGB256 colour lamp
+    int wt = vMode - MODE_LAMP128;                                    // LUT index = vVal (no wrap, no colour maths)
+    vec3 m = lithoTex(uvW, float(uLampMaskW[wt])).rgb;
+    vec3 c = texelFetch(uPal, ivec2(clamp(vVal, 0, 255), uLampPalW[wt]), 0).rgb;
+    float lum = max(t.r, max(t.g, t.b));
+    vec3 col = mix(c, vec3(1.0), 0.30 * clamp((lum - 0.78) / 0.22, 0.0, 1.0)) * min(1.0, lum / 0.784);
+    col = mix(col, vec3(1.0), 0.55 * m.g);
+    vec3 o = mix(t.rgb, col, m.r);
+    o = mix(o, c, 0.35 * m.b);
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    o = mix(o, RIM, 0.60 * pow(1.0 - luma, 10.0) * lithoTex(uvW, float(uLampRimW[wt])).r);
+    base = o; emissive = 0.8 * m.r + 0.1;
+  } else if (vMode >= 5 && vMode <= 7) {                       // color lamp 16 / 32 / 64
     int tier = vMode - 5, n = 16 << tier, s = clamp(vVal, 1, 64);
     vec3 m = lithoTex(uvW, float(uLampMask[tier])).rgb;
     vec3 c = texelFetch(uPal, ivec2((s - 1) % n, uLampPal[tier]), 0).rgb;   // WRAP: (s-1) mod N
@@ -504,9 +518,9 @@ void main() {
 #ifdef LITHO_VK_FX
   // Pulsing glow: mask G = phase, on the sim clock (tick-synced) but render-only.
   float fxPulse = 1.0;
-  // 2026-10-31 (JD): colour lamps 16 / 32 / 64 (modes 5..7) glow steadily: no fx pulse.
+  // 2026-10-31 (JD): colour lamps 16 / 32 / 64 (modes 5..7) glow steadily: no fx pulse (2026-12-04: RGB128 / RGB256 too).
   // B9 2026-11-12 (JD): text / LED readout pixels are solid too (the pulse also scales their bloom below).
-  if ((uFx.x & 8) != 0 && emissive > 0.0 && !(vMode >= 5 && vMode <= 7) && !readoutPx)
+  if ((uFx.x & 8) != 0 && emissive > 0.0 && vMode != MODE_LAMP128 && vMode != MODE_LAMP256 && !(vMode >= 5 && vMode <= 7) && !readoutPx)
     fxPulse = 0.72 + 0.28 * sin(6.28318530718 * (uFxP.z * uFxP.w - fxGlowPhase - dot(vWorld, vec3(0.031, 0.017, 0.023))));
   col = mix(col, col * fxPulse * 1.12, emissive);
   if ((uFx.x & 32) != 0) {  // exponential-squared distance fog, thinning with height

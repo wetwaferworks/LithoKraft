@@ -30,7 +30,7 @@ struct FaceMaterial {
 /// Filled by the game's IBlockAppearance::bindMaterials while the materials are built.
 struct MaterialBindings {
   std::array<int, 2> stripPalette{}, stripRing{};           ///< kShadeStripTint0 / 1: palette row, ring mask layer
-  std::array<int, 3> tierPalette{}, tierMask{}, tierRim{};  ///< kShadePalette16 / 32 / 64: palette row, masks
+  std::array<int, 5> tierPalette{}, tierMask{}, tierRim{};  ///< kShadePalette16 / 32 / 64, then 128 / 256 (2026-12-04): palette row, masks
   int wireU8 = 0;  ///< 8-bit Trace (LK_SIGNAL_U8, stage 7): 1 = wire shaders decode the exact level (vVal bits 8..9) -> 256 shades + 3-digit readout. 0 = today's path
   int pipMask = 0, cellMask = 0, debugDigits = 0; std::array<int, 2> stripDot{};  /* dot masks; DEBUG digit tile */
   /// 2026-11-16 (JD 3:07 PM, Trace on-wire readout, baked): a baked strip face (value bit 128) draws

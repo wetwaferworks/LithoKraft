@@ -11,6 +11,7 @@
 #include <vector>
 #include "lithokraft/content/blocks.h"
 #include "lithokraft/content/block_families.h"  // Item 4: palette groups + tab membership
+#include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256 tooltip
 #include "lithokraft/content/items.h"  // itemDisplayName / itemIconRef (P2b-1 stack rendering)
 
 namespace lithokraft {
@@ -26,7 +27,9 @@ const char* blockName(BlockId b) { return b == kAir ? "empty" : blockRegistry().
 
 std::string blockDescription(BlockId b) {
   std::string text = blockName(b);
-  if (const BlockDef& d = blockRegistry().def(b); d.tier)
+  if (const BlockDef& d = blockRegistry().def(b); d.tier && isWideLampTier(d.tier))  // 2026-12-04 RGB128 / RGB256
+    text += " - " + std::to_string(lampColours(d.tier)) + " colour palette, direct mapping (colour = " + (d.tier == kLampTier128 ? "s / 2" : "s") + ", 0 = off)";
+  else if (d.tier)
     text += " - tier " + std::to_string(d.tier) + " palette, wrap mapping (colour = (s-1) mod " + std::to_string(d.tier) + ")";
   return text;
 }

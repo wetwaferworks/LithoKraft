@@ -189,6 +189,11 @@ class cVulkanRenderer final : public IRenderer {
       u.tierMask[t].value = b.tierMask[t];
       u.tierRim[t].value = b.tierRim[t];
     }
+    for (size_t t = 0; t < 2; ++t) {  // 2026-12-04 (JD): RGB128 / RGB256 lamps (tier slots 3 / 4)
+      u.tierPaletteW[t].value = b.tierPalette[3 + t];
+      u.tierMaskW[t].value = b.tierMask[3 + t];
+      u.tierRimW[t].value = b.tierRim[3 + t];
+    }
     u.pipMask = b.pipMask;
     u.cellMask = b.cellMask;
     for (size_t c = 0; c < 2; ++c) u.stripDot[c].value = b.stripDot[c];

@@ -86,6 +86,8 @@
 #include "litholattice/script/script_engine.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkWireStrength, lkLampLevel
+#include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256
+#include "litholattice/crypto/sha256.h"  // 2026-12-04 lamp LUT hashes
 #include "lithokraft/content/signal_world.h"         // t46u 6b-3b: tick-side signal init test
 #include "lithokraft/game/tick_signal_posts.h"       // t46u 6b-3b
 #include "litholattice/core/gate_lock.h"
@@ -1950,7 +1952,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
               face(kToneBlock, FaceSlot::Left, false) == "tone_block_side",
           "tone block (art v1.8): idle faces, playing top, 4-frame 100 ms looping front strip");
     const MaterialBindings& b = mats->bindings();
-    check(ok && tex.palettes().size() == 5 && face(kRedTrace, FaceSlot::Top, false) == "missing" &&
+    check(ok && tex.palettes().size() == 7 /* 2026-12-04: + atari128, vga256 */ && face(kRedTrace, FaceSlot::Top, false) == "missing" &&
               tex.texture(TextureId{mats->wirePiece(kBlueTrace, WirePiece::Corner).layer}).name == "blue_trace_corner" &&
               tex.palette(PaletteId{uint16_t(b.stripPalette[0])}).name == "red_trace" &&
               tex.palette(PaletteId{uint16_t(b.tierPalette[2])}).name == "vga64" &&
@@ -1959,6 +1961,52 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
               mats->tintSlot(mats->face(kRepeator, FaceSlot::Front, false).layer) != 0 &&
               tex.texture(TextureId{uint16_t(b.tintMask[mats->tintSlot(mats->face(kRepeator, FaceSlot::Front, false).layer) - 1])}).name == "repeator_front_tintmask",
           "materials: wire pieces, palettes and shader masks resolved from the models (no names in C++)");
+    {  // 2026-12-04 (JD): RGB128 / RGB256 colour lamps - static LUTs, pack rows, signal -> index, 0 = off face
+      auto hex = [](const uint8_t* d, size_t n) {
+        const auto h = litholattice::crypto::sha256(d, n);
+        static const char* k = "0123456789abcdef";
+        std::string s;
+        for (uint8_t x : h) { s += k[x >> 4]; s += k[x & 15]; }
+        return s;
+      };
+      check(hex(kLutAtari128.data(), kLutAtari128.size()) == kLutAtari128Sha256 &&
+                hex(kLutVga256.data(), kLutVga256.size()) == kLutVga256Sha256,
+            "lamp LUTs: atari128 (512 B) / vga256 (1024 B) RGBA8888 SHA-256 match the CloudAtlas reference bins");
+      auto rowIs = [&](int row, const char* name, const uint8_t* lut, size_t n) {
+        if (row < 0 || size_t(row) >= tex.palettes().size()) return false;
+        const auto& p = tex.palette(PaletteId{uint16_t(row)});
+        if (p.name != name || p.colors.size() * 4 != n) return false;
+        for (size_t i = 0; i < p.colors.size(); ++i)
+          for (size_t c = 0; c < 4; ++c)
+            if (p.colors[i][c] != lut[i * 4 + c]) return false;
+        return true;
+      };
+      check(ok && rowIs(b.tierPalette[3], "atari128", kLutAtari128.data(), kLutAtari128.size()) &&
+                rowIs(b.tierPalette[4], "vga256", kLutVga256.data(), kLutVga256.size()),
+            "lamp LUTs: the pack's atari128 / vga256 rows (read by GL33, Vulkan and Software) equal the static LUTs byte for byte");
+      check(wideLampIndex(kLampTier128, 0) == -1 && wideLampIndex(kLampTier128, 1) == 0 && wideLampIndex(kLampTier128, 2) == 1 &&
+                wideLampIndex(kLampTier128, 64) == 32 && wideLampIndex(kLampTier128, 255) == 127 &&
+                wideLampIndex(kLampTier256, 0) == -1 && wideLampIndex(kLampTier256, 1) == 1 && wideLampIndex(kLampTier256, 64) == 64 &&
+                wideLampIndex(kLampTier256, 255) == 255 && lampColours(kLampTier256) == 256 && lampColours(kLampTier128) == 128,
+            "lamp mapping: RGB128 = level >> 1, RGB256 = level 1:1, level 0 = off (-1)");
+      const IBlockAppearance& app = blockAppearance();
+      auto look = [&](BlockId lamp, int level) {
+        const CellState st = lkLampState(level);
+        return app.faceLook(blockRegistry().def(lamp), st, FaceSlot::Top, app.active(blockRegistry().def(lamp), st));
+      };
+      const FaceLook off128 = look(kColorLamp128, 0), off256 = look(kColorLamp256, 0);
+      const FaceLook on128 = look(kColorLamp128, 60), on256 = look(kColorLamp256, 60);
+      bool full = true;
+      if constexpr (kSignalU8) {
+        const FaceLook a = look(kColorLamp128, 201), c = look(kColorLamp256, 201), d = look(kColorLamp256, 255);
+        full = a.mode == kShadePalette128 && a.value == 100 && c.mode == kShadePalette256 && c.value == 201 && d.value == 255;
+      }
+      check(ok && face(kColorLamp128, FaceSlot::Top, false) == "color_lamp_128_off" && face(kColorLamp128, FaceSlot::Top, true) == "color_lamp_128" &&
+                face(kColorLamp256, FaceSlot::Top, false) == "color_lamp_256_off" && face(kColorLamp256, FaceSlot::Top, true) == "color_lamp_256" &&
+                off128.mode == kShadeTex && off256.mode == kShadeTex &&
+                on128.mode == kShadePalette128 && on128.value == 30 && on256.mode == kShadePalette256 && on256.value == 60 && full,
+            "lamp faces: RGB128 / RGB256 show the _off face at signal 0 and LUT[index] (modes 22 / 23) when lit");
+    }
     {  // 2026-11-09 wire float hunt (JD live report on build 113): the port
       // riser (trace arm), asserted HERE because only the real pack-built
       // materials resolve named("trace_arm_*")... the content selftest's

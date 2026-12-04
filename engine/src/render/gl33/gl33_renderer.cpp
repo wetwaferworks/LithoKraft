@@ -1157,6 +1157,11 @@ class cGL33Renderer final : public IRenderer {
       u1(arr("uLampMask", t), bindings_.tierMask[t]);
       u1(arr("uLampRim", t), bindings_.tierRim[t]);
     }
+    for (size_t t = 0; t < 2; ++t) {  // 2026-12-04 (JD): RGB128 / RGB256 lamps (tier slots 3 / 4)
+      u1(arr("uLampPalW", t), bindings_.tierPalette[3 + t]);
+      u1(arr("uLampMaskW", t), bindings_.tierMask[3 + t]);
+      u1(arr("uLampRimW", t), bindings_.tierRim[3 + t]);
+    }
     u1("uRepMask", bindings_.pipMask); u1("uMemMask", bindings_.cellMask);
     for (size_t c = 0; c < 2; ++c) u1(arr("uDot", c), bindings_.stripDot[c]);
     u1("uDigits", bindings_.debugDigits); u1("uWireU8", bindings_.wireU8);

@@ -19,6 +19,7 @@ uniform vec2 uModelDitherBand;  // (near, far) view depth in blocks
 uniform int uTile;
 uniform int uWirePal[2]; uniform int uRing[2];
 uniform int uLampPal[3]; uniform int uLampMask[3]; uniform int uLampRim[3];
+uniform int uLampPalW[2]; uniform int uLampMaskW[2]; uniform int uLampRimW[2];  // 2026-12-04 (JD): RGB128 / RGB256 lamps
 uniform int uRepMask; uniform int uMemMask;
 // Animations (mode 10, value = animation index): frame sequence slice + frame time each.
 const int MAX_ANIMS = 8;

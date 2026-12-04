@@ -18,6 +18,7 @@ std::shared_ptr<const std::vector<uint8_t>> buildNemoObjectTable(const litholatt
       {kMazeExit, ObjectId::Exit},       {kRedTorch, ObjectId::Light},
       {kBlueTorch, ObjectId::Light},     {kColorLamp16, ObjectId::Light},
       {kColorLamp32, ObjectId::Light},   {kColorLamp64, ObjectId::Light},
+      {kColorLamp128, ObjectId::Light},  {kColorLamp256, ObjectId::Light},  // 2026-12-04 RGB128 / RGB256
       {kAluminumBlock, ObjectId::Floor}, {kCopperBlock, ObjectId::Floor},
       {kGrass, ObjectId::Floor},         {kDirt, ObjectId::Floor},
       {kWaferSilicon, ObjectId::Floor},  {kSiliconSlab, ObjectId::Floor},

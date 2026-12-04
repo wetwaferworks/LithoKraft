@@ -1229,7 +1229,9 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
   // vMode 5-7 branch (palette colour (s-1) mod N inside the tier mask, highlight, rim) on the
   // 16x16 tiles; lighting = the basic shader's ratio, then the GL emissive mix.
   auto lampShade = [this](const FragmentInput& f, uint32_t shaded) -> uint32_t {
-    const int tier = tlQuadMode - kShadePalette16, n = 16 << tier;
+    // 2026-12-04 (JD): RGB128 / RGB256 (modes kShadePalette128 / 256) read LUT[value] directly from tier slots 3 / 4.
+    const bool wide = tlQuadMode == kShadePalette128 || tlQuadMode == kShadePalette256;
+    const int tier = wide ? 3 + (tlQuadMode - kShadePalette128) : tlQuadMode - kShadePalette16, n = 16 << tier;
     const int sv = std::clamp(int(tlQuadValue), 1, 64);
     const uint32_t* row = textures_.paletteRow(lampPal_[size_t(tier)]);
     if (!row || !f.texData || f.varyings.layer >= f.texLayers) return shaded;
@@ -1242,7 +1244,7 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
     float t[3], m[3], c[3], rim[3];
     rgb(f.texData[size_t(f.varyings.layer) * f.texArea + ti], t);
     rgb(layerTexel(lampMask_[size_t(tier)]), m);
-    rgb(row[(sv - 1) % n], c);
+    rgb(row[wide ? int(tlQuadValue) : (sv - 1) % n], c);
     rgb(layerTexel(lampRim_[size_t(tier)]), rim);
     const float lum = std::max({t[0], t[1], t[2]});
     const float hi = 0.30f * std::clamp((lum - 0.78f) / 0.22f, 0.f, 1.f), sc = std::min(1.f, lum / 0.784f);
@@ -1447,6 +1449,7 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
                  tlQuadMode != kShadeStripTint0 && tlQuadMode != kShadeStripTint1 &&
                  tlQuadMode != kShadeCutout && tlQuadMode != kShadeAlphaBlend && tlQuadMode != kShadeLeaf && tlQuadMode != kShadeTraceTint &&
                  (tlQuadMode < kShadePalette16 || tlQuadMode > kShadePalette64) &&
+                 tlQuadMode != kShadePalette128 && tlQuadMode != kShadePalette256 &&
                  fin.texData && s0->layer < fin.texLayers;
     // Argon point 3 (2026-10-18): AO tris no longer excluded â€” the span kernels
     // interpolate AO with the scalar loop's exact op order and apply its
@@ -1626,7 +1629,8 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
           uint32_t color = shader(fin);
           if (strip && !baked) color = traceTint(texel, color, tlQuadMode == kShadeStripTint1, tlQuadValue);
           else if (baked && wireU8_ != 0 && (tlQuadValue & 127) == 0) color = unlitWireHue(color, tlQuadMode == kShadeStripTint1);  // 2026-12-03 (JD): faint colour hue when unpowered
-          else if (tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) color = lampShade(fin, color);
+          else if ((tlQuadMode >= kShadePalette16 && tlQuadMode <= kShadePalette64) ||
+                   tlQuadMode == kShadePalette128 || tlQuadMode == kShadePalette256) color = lampShade(fin, color);  // 2026-12-04 RGB128 / RGB256
           else if (tlQuadMode == kShadeLeaf && twinkleMode_ > 0 && tlQuadValue > 0) color = leafTwinkle(fin, color);
           else if (tlQuadMode == kShadeTraceTint) color = traceTintShade(fin, color);
           else if (tlQuadMode == kShadeCells) color = memorShade(fin, color);  // 2026-10-31 Memor seg7

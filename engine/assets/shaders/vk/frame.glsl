@@ -19,5 +19,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
   // JD Vulkan push (Cortana 2026-10-16): effect toggles + material maps (C++ mirror: FrameUniforms).
   ivec4 uFx;        // x = effect bits (1 normal maps, 2 per-pixel light, 4 bloom, 8 pulse, 16 particles, 32 fog, 64 bulb blend), y = particles
   vec4 uFxP;        // x = bloom gain, y = fog density, z = pulse clock (sim seconds), w = pulse Hz
-  ivec4 uFxMap[128];  // texture layer -> (glow-mask layer << 16) | normal-map layer (0 = none), 4 per slot  // 2026-10-16 kShadeTraceTint mask layers  // 2026-10-16 crystal twinkle (kShadeLeaf)
+  ivec4 uFxMap[128];  // (see below)
+  int uLampPalW[2]; int uLampMaskW[2]; int uLampRimW[2];  // 2026-12-04 (JD): RGB128 / RGB256 lamps (appended; C++ tierPaletteW / tierMaskW / tierRimW)
+  // uFxMap:  // texture layer -> (glow-mask layer << 16) | normal-map layer (0 = none), 4 per slot  // 2026-10-16 kShadeTraceTint mask layers  // 2026-10-16 crystal twinkle (kShadeLeaf)
 };

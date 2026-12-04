@@ -295,6 +295,10 @@ cBlockReg& mutableRegistry() {
   r.add(def("lithokraft:edgeor", "Edgeor", kDir | kInteractive, S::Cube, "edgeor", "edgeor", R::Edgeor, 0, 0, 45));
   r.add(def("lithokraft:ifor", "Iffor", kDir | kInteractive, S::Cube, "ifor", "ifor", R::IfOr, 0, 0, 45));  // display Iffor (JD 2026-12-02); id and assets stay ifor
   r.add(def("lithokraft:countor", "Countor", kDir | kInteractive, S::Cube, "countor", "countor", R::Countor, 0, 0, 45));
+  // 2026-12-04 (JD): RGB128 (Atari NTSC 128 LUT, colour = level >> 1) and RGB256 (VGA mode 13h LUT, colour = level);
+  // CloudAtlas lamp art v1. Appended (stable ids). BlockDef::tier is a uint8_t: 255 stands for 256 (lamp_luts.h).
+  r.add(def("lithokraft:color_lamp_128", "RGB128", kComp, S::Cube, "color_lamp_128", "color_lamp", R::ColorLamp, 0, 128, 40));
+  r.add(def("lithokraft:color_lamp_256", "RGB256", kComp, S::Cube, "color_lamp_256", "color_lamp", R::ColorLamp, 0, 255, 40));
     // Save migration: pre-rename ids remap to the -OR names (2026-10-10).
     r.addAlias("lithokraft:pulsar", "lithokraft:pulsor");
     r.addAlias("lithokraft:redirector_select", "lithokraft:routor");  // PlayB (JD t4346u): old saves
@@ -496,6 +500,8 @@ const BlockId kMazeKey             = resolveId(blockRegistry(), "lithokraft:maze
 const BlockId kEdgeor              = resolveId(blockRegistry(), "lithokraft:edgeor");  // 2026-12-02
 const BlockId kIfOr                = resolveId(blockRegistry(), "lithokraft:ifor");  // 2026-12-02
 const BlockId kCountor             = resolveId(blockRegistry(), "lithokraft:countor");  // 2026-12-02
+const BlockId kColorLamp128        = resolveId(blockRegistry(), "lithokraft:color_lamp_128");  // 2026-12-04 RGB128
+const BlockId kColorLamp256        = resolveId(blockRegistry(), "lithokraft:color_lamp_256");  // 2026-12-04 RGB256
 const BlockId kMazeExit            = resolveId(blockRegistry(), "lithokraft:maze_exit");  // 2026-11-15 (JD)
 
 namespace {

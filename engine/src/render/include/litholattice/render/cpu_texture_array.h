@@ -49,7 +49,7 @@ class cCpuTextureArray final : public ITextureArray {
   uint32_t layers() const { return uint32_t(layers_); }
   /// 2026-10-16 (JD bug 1): palette rows as 0xFFRRGGBB, kPaletteWidth per row (the GL uPal
   /// texture's rows), so the software path can shade colour lamps like GL33 / Vulkan.
-  static constexpr int kPaletteWidth = 65;  // 0..64: Trace ramps are 65 wide
+  static constexpr int kPaletteWidth = 256;  // 0..64: Trace ramps are 65 wide; 2026-12-04: RGB256 lamp LUT is 256 wide
   const uint32_t* paletteRow(int row) const {
     return row >= 0 && size_t(row + 1) * kPaletteWidth <= palettes_.size() ? &palettes_[size_t(row) * kPaletteWidth] : nullptr;
   }

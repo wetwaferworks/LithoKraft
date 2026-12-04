@@ -32,13 +32,15 @@ struct FrameUniforms {
   int32_t fx[4]{};       ///< x = effect bits (FrameParams::kVkFx*), y = particle count
   float fxP[4]{};        ///< bloom gain, fog density, pulse clock (sim seconds), pulse Hz
   int32_t fxMap[512]{};  ///< texture layer -> (glow-mask layer << 16) | normal-map layer
+  Std140Int tierPaletteW[2], tierMaskW[2], tierRimW[2];  ///< 2026-12-04 (JD): RGB128 / RGB256 lamps (appended: earlier offsets unchanged)
 };
 static_assert(offsetof(FrameUniforms, cam) == 64 && offsetof(FrameUniforms, fogEnd) == 76);
 static_assert(offsetof(FrameUniforms, sky) == 80 && offsetof(FrameUniforms, time) == 92);
 static_assert(offsetof(FrameUniforms, tile) == 96 && offsetof(FrameUniforms, cellMask) == 104);
 static_assert(offsetof(FrameUniforms, stripPalette) == 112 && offsetof(FrameUniforms, tierPalette) == 176);
 static_assert(offsetof(FrameUniforms, animStart) == 320 && offsetof(FrameUniforms, animFrameMs) == 576);
-static_assert(offsetof(FrameUniforms, animSequence) == 704 && offsetof(FrameUniforms, fx) == 2400 && sizeof(FrameUniforms) == 4480);
+static_assert(offsetof(FrameUniforms, animSequence) == 704 && offsetof(FrameUniforms, fx) == 2400 && sizeof(FrameUniforms) == 4576);
+static_assert(offsetof(FrameUniforms, tierPaletteW) == 4480 && offsetof(FrameUniforms, tierRimW) == 4544);
 // Pulse/trace tails are vec4-shaped (P1-RENDER H1): frame.glsl declares them
 // as vec4 uPulse/uTrace at exactly these offsets. (The old float + float[2]
 // GLSL spelling strides arrays by 16 under std140 and read the wrong words.)

@@ -154,6 +154,14 @@
     "color_lamp_64_mask": "textures/masks/color_lamp_64_mask.png",
     "color_lamp_64_off": "textures/blocks/color_lamp_64_off.png",
     "color_lamp_64_rim_mask": "textures/masks/color_lamp_64_rim_mask.png",
+    "color_lamp_128": "textures/blocks/color_lamp_128.png",
+    "color_lamp_128_mask": "textures/masks/color_lamp_128_mask.png",
+    "color_lamp_128_off": "textures/blocks/color_lamp_128_off.png",
+    "color_lamp_128_rim_mask": "textures/masks/color_lamp_128_rim_mask.png",
+    "color_lamp_256": "textures/blocks/color_lamp_256.png",
+    "color_lamp_256_mask": "textures/masks/color_lamp_256_mask.png",
+    "color_lamp_256_off": "textures/blocks/color_lamp_256_off.png",
+    "color_lamp_256_rim_mask": "textures/masks/color_lamp_256_rim_mask.png",
     "debug_trace_digits_mask": "textures/masks/debug_trace_digits_mask.png",
     "dirt": "textures/blocks/dirt.png",
     "dirt_slab_side": "textures/blocks/dirt_slab_side.png",
@@ -1719,7 +1727,9 @@
     "cga16": "textures/palettes/cga16.png",
     "red_trace": "textures/palettes/red_trace.png",
     "vga32": "textures/palettes/vga32.png",
-    "vga64": "textures/palettes/vga64.png"
+    "vga64": "textures/palettes/vga64.png",
+    "atari128": "textures/palettes/atari128.png",
+    "vga256": "textures/palettes/vga256.png"
   },
   "models": {
     "catchor2": {"faces": {"front": "catchor2_front_base", "back": "catchor2_back_base", "side": "catchor2_east_base", "top": "catchor2_top_idle_base", "bottom": "catchor2_bottom_base"}, "active": {"top": "catchor2_top_holding_base"}, "masks": {"tint:catchor2_front_base": "catchor2_front_tintmask", "tint:catchor2_back_base": "catchor2_back_trigger_tintmask", "tint:catchor2_east_base": "catchor2_east_tintmask", "tint:catchor2_west_base": "catchor2_west_data_tintmask", "tint:catchor2_bottom_base": "catchor2_bottom_tintmask", "tint:catchor2_top_idle_base": "catchor2_top_idle_tintmask", "tint:catchor2_top_sampling_base": "catchor2_top_sampling_tintmask", "tint:catchor2_top_holding_base": "catchor2_top_holding_tintmask", "tint:catchor2_top_firing_base": "catchor2_top_firing_tintmask"}},
@@ -1940,6 +1950,32 @@
       "masks": {
         "main": "color_lamp_64_mask",
         "rim": "color_lamp_64_rim_mask"
+      }
+    },
+    "color_lamp_128": {
+      "faces": {
+        "all": "color_lamp_128_off"
+      },
+      "active": {
+        "all": "color_lamp_128"
+      },
+      "palette": "atari128",
+      "masks": {
+        "main": "color_lamp_128_mask",
+        "rim": "color_lamp_128_rim_mask"
+      }
+    },
+    "color_lamp_256": {
+      "faces": {
+        "all": "color_lamp_256_off"
+      },
+      "active": {
+        "all": "color_lamp_256"
+      },
+      "palette": "vga256",
+      "masks": {
+        "main": "color_lamp_256_mask",
+        "rim": "color_lamp_256_rim_mask"
       }
     },
     "dirt": {

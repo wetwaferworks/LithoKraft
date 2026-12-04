@@ -3,6 +3,7 @@
 #include "components.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkLampLevel
+#include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256
 
 namespace lithokraft::components {
 namespace {
@@ -28,6 +29,10 @@ class cColorLamp final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
     const int v = lkLampLevel(s);  // 8-bit Trace: the real 0..255 level; off: the 0..64 value
+    if (isWideLampTier(d.tier)) {  // 2026-12-04 (JD): direct LUT index, no wrap
+      if (!v) return std::format("{} | {} colours | off", d.name, lampColours(d.tier));
+      return std::format("{} | {} colours | strength {} -> colour {}", d.name, lampColours(d.tier), v, wideLampIndex(d.tier, v));
+    }
     if (!v) return std::format("{} | tier {} | off", d.name, d.tier);
     return std::format("{} | tier {} (wrap) | strength {} -> colour {}", d.name, d.tier, v, colorLampIndex(stValue(s), d.tier));
   }

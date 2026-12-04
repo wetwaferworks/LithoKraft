@@ -73,6 +73,9 @@ enum ShadeMode : uint8_t {
   kShadeDigits,       // 2026-10-31 (JD): seven-segment readout overlay (Latchor box); value bits 0-6 = number, bit 7 = lit
   kShadeDigitsRep,    // 2026-10-31 (JD): same, Repeator readout box (delay 4/8/16/32)
   kShadeDigitsRnd,    // 2026-10-31 (JD): same, Randor readout box (range N, 128-space x53 y57)
+  kShadePalette128,   // 2026-12-04 (JD): RGB128 colour lamp, value = LUT index 0..127 (no wrap); tier slot 3
+  kShadePalette256,   // 2026-12-04 (JD): RGB256 colour lamp, value = LUT index 0..255 (no wrap); tier slot 4
+                      // Appended last: existing modes keep their values.
 };
 // The low 6 bits of PackedVertex::mode are the ShadeMode; the top two bits are unused since
 // the foliage near/far LOD tags were removed (2026-11-17).

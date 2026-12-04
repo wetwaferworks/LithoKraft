@@ -1,5 +1,6 @@
 #include <atomic>
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkSetPointLevel
+#include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256
 #include "litholattice/core/log.h"
 #include "lithokraft/content/appearance.h"
 #include <algorithm>
@@ -33,7 +34,9 @@ std::atomic<uint64_t> g_repeatorModelQuads{0};
 uint64_t repeatorModelQuadsEmitted() { return g_repeatorModelQuads.load(std::memory_order_relaxed); }
 namespace {
 
-int tierIndex(int tier) { return tier == 64 ? 2 : tier == 32 ? 1 : 0; }
+int tierIndex(int tier) {  // 2026-12-04: + RGB128 (slot 3) and RGB256 (tier byte 255, slot 4)
+  return tier == kLampTier256 ? 4 : tier == kLampTier128 ? 3 : tier == 64 ? 2 : tier == 32 ? 1 : 0;
+}
 
 // Cortana 2026-10-15 1755 [GAME]: the Emitor beam, render only. Walks from `cell` in
 // horizontal direction d (0 N -Z, 1 E +X, 2 S +Z, 3 W -X) through Laysors and reports
@@ -87,6 +90,11 @@ FaceLook cLithoKraftAppearance::faceLook(const BlockDef& def, CellState st, Face
   const bool top = slot == FaceSlot::Top;
   switch (roleOf(def)) {
     case SimRole::ColorLamp:
+      if (isWideLampTier(def.tier)) {  // 2026-12-04 (JD): RGB128 = LUT[level >> 1], RGB256 = LUT[level]; level 0 = the _off face
+        const int idx = wideLampIndex(def.tier, lkLampLevel(st));
+        if (active && idx >= 0) return {uint8_t(def.tier == kLampTier128 ? kShadePalette128 : kShadePalette256), uint8_t(idx)};
+        break;
+      }
       if (active) return {uint8_t(kShadePalette16 + tierIndex(def.tier)), uint8_t(stValue(st))};
       break;
     case SimRole::Lamp:

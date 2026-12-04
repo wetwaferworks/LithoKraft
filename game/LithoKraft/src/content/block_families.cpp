@@ -1,6 +1,7 @@
 // 2026-10-31 (JD): see block_families.h.
 #include "lithokraft/content/block_families.h"
 #include <algorithm>
+#include "lithokraft/content/lamp_luts.h"  // 2026-12-04 RGB128 / RGB256 palette order
 
 namespace lithokraft {
 
@@ -29,6 +30,7 @@ cBlockFamilies::cBlockFamilies() {
   const auto& reg = blockRegistry();
   family_.assign(reg.size(), BlockFamily::Unassigned);
   rank_.assign(reg.size(), 0);
+  bool afterLamp64 = false;
   for (size_t id = 1; id < reg.size(); ++id) {
     const BlockDef& d = reg.def(BlockId(id));
     const SimRole r = roleOf(d);
@@ -41,6 +43,11 @@ cBlockFamilies::cBlockFamilies() {
     else if (r == SimRole::None && (d.flags & kSolid)) f = BlockFamily::Building;
     family_[id] = f;
     rank_[id] = trace ? rk : 0;
+    // 2026-12-04 (JD): RGB128 / RGB256 sit right after the 64-colour lamp (registry order otherwise).
+    if (f == BlockFamily::Lamp) {
+      rank_[id] = afterLamp64 && !(r == SimRole::ColorLamp && isWideLampTier(d.tier)) ? 1 : 0;
+      if (d.id == "lithokraft:color_lamp_64") afterLamp64 = true;
+    }
   }
   for (size_t id = 1; id < reg.size(); ++id) {
     if (family_[id] == BlockFamily::Unassigned) unassigned_.push_back(BlockId(id));

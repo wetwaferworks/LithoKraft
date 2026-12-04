@@ -452,7 +452,7 @@ class cSoftwareRenderer : public IRenderer {
   int twinkleMode_ = 2; uint32_t twinklePhase_ = 0;
   int wireU8_ = 0;      ///< 2026-12-03: MaterialBindings::wireU8 (unpowered baked wire gets a faint hue in 8-bit mode)
   int bakedSwOff_ = 0;  ///< 2026-11-16: MaterialBindings::stripBakedSwOffset (Trace on-wire bake)
-  std::array<int, 3> lampPal_{{-1, -1, -1}}, lampMask_{{-1, -1, -1}}, lampRim_{{-1, -1, -1}};  ///< 2026-10-16: colour-lamp bindings  ///< the one texture store (setTextures + ITextureArray)
+  std::array<int, 5> lampPal_{{-1, -1, -1, -1, -1}}, lampMask_{{-1, -1, -1, -1, -1}}, lampRim_{{-1, -1, -1, -1, -1}};  ///< 2026-10-16: colour-lamp bindings  ///< the one texture store (setTextures + ITextureArray)
 
   /// Elfie 2026-10-18 (Argon counsel pt 1, phase B): packed per-quad store.
   /// The mesher emits every quad from one Look (mesher.cpp emitFace): layer,
