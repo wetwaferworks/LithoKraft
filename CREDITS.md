@@ -22,4 +22,4 @@ The open-source libraries LithoKraft uses, and their licenses, are listed in [TH
 
 ## License
 
-LithoKraft itself is [MIT](LICENSE) ? 2026 Jaydee Wetwork / Wet Wafer Works.
+LithoKraft itself is [MIT](LICENSE) ? 2026 Wet Wafer Works.
