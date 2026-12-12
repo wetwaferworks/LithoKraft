@@ -120,6 +120,7 @@ static lithokraft::cFrameHashRecorder* g_frameHashRec = nullptr;  // --frame-has
 #include "litholattice/render/software_renderer.h"
 #include "litholattice/render_vk/vulkan_renderer.h"
 #include "litholattice/core/threeway.h"  // LL_THREEWAY (Proposed by JD; co-implemented by JD and Cortana)
+#include "lithokraft/game/control_timing.h"  // L6: ControlPacer (controls decoupled from present)
 #include "litholattice/core/triple_buffer.h"     // t46u item 2: frame mailboxes
 #include "litholattice/render/renderer_mailbox.h"  // t46u item 2: renderer command mailbox (replaces the renderer lock)
 #include "litholattice/core/tick_profile.h"  // LL_TICK_PROFILE (measure only; Proposed by JD; co-implemented by JD and Cortana)
@@ -721,6 +722,7 @@ struct RenderWorker {
         if (arm) { shotArmed = true; shotSeq = j.seq; }
         jobs.publish();
       }
+      bool ready() const { return !jobs.pending(); }  // L6: the render side has taken the last submitted job
       bool busy() const { return jobs.pending() || completed.load(std::memory_order_acquire) < submitted; }
       void drain() { if (th.joinable()) lkDrainRender("threeway", [this] { return busy(); }); }
       void stop() {
@@ -816,6 +818,7 @@ struct SwRenderWorker final : cSoftwareRenderer::IDetachedPump {
         if (arm) { shotArmed = true; shotSeq = j.seq; }
         jobs.publish();
       }
+      bool ready() const { return !jobs.pending(); }  // L6: the render side has taken the last submitted job
       bool busy() const { return jobs.pending() || completed.load(std::memory_order_acquire) < submitted; }
       void drain() { if (installed) lkDrainRender("threeway software", [this] { return busy(); }); }  // world load / shutdown
       // Main, present path: the newest FINISHED frame (F-B4). Never waits; re-presents the last
@@ -887,6 +890,8 @@ struct FrameCtx {
   bool uiShotDone = false;
   BenchRun br;
   double msInput = 0, msUpdate = 0, msRender = 0, msPresent = 0;
+  lithokraft::ControlPacer ctl;                          // L6: control-loop pacing while the render side is busy
+  std::chrono::steady_clock::time_point tLastUpd{};      // L6: last game.update call (control pass or frame), for dt
   std::vector<double> perfMs, benchMs;
   int frames = 0, perfFrames = 0, hitches = 0;
   double worstMs = 0, perfSumMs = 0, perfMaxMs = 0, avgFrameMs = 0;
@@ -2113,6 +2118,30 @@ static bool lkStepFrame(FrameCtx& F) {
         appliedFpsCap = cap;
         logInfo("fps cap: %d FPS (render.fps_cap, live)", cap);
       }
+      // L6 (JD 2026-12-12, 14:52): controls and placement never wait on present. While the render side still holds the previous
+      // frame (V-sync FIFO blocks it for a whole refresh), keep polling input and running the game at a fixed real-time rate
+      // (1 kHz, LL_CONTROL_US) and submit a frame only once the render side has taken the last one (and the FPS cap allows it).
+      // No-op when the render side is already free (V-sync off) and in --bench / --frame-hash runs (lock-step as before).
+      const bool lkDecoupled = (threewayOn || swThreewayOn) && benchSeconds <= 0;
+      if (lkDecoupled) {
+        static const int lkCtlUs = [] { const char* e = std::getenv("LL_CONTROL_US"); return e ? std::atoi(e) : 1000; }();
+        F.ctl.setPeriodUs(lkCtlUs);
+        F.ctl.setCapFps(pacer.capFps());
+        const auto tWait0 = Clock::now();
+        for (;;) {
+          const auto nowC = Clock::now();
+          if (F.ctl.shouldSubmit(threewayOn ? rw.ready() : sw.ready(), nowC) || nowC - tWait0 > std::chrono::milliseconds(250) || window->shouldClose()) break;
+          window->pollDisplayToggle();
+          input.update(window->input());  // every queued OS event is consumed exactly once, by whichever pass polls it
+          if (F.tLastUpd < tLast) F.tLastUpd = tLast;
+          const float dtC = float(std::min(0.1, secondsBetween(F.tLastUpd, nowC)));
+          F.tLastUpd = nowC;
+          int wC = 0, hC = 0; window->framebufferSize(wC, hC);
+          game.pumpSimCooperative();
+          game.update(dtC, wC, hC);  // input, mouse look, target pick, place / break repeat timers (steady_clock)
+          std::this_thread::sleep_for(F.ctl.sleepFor(nowC, Clock::now()));
+        }
+      }
       pacer.beginFrame();
       litholattice::locktiming::frameEnd();  // 0.0.1.60: per-frame lock-wait totals (no-op unless LL_LOCK_TIMING=1)
       litholattice::spinstats::frameEnd();   // JD t40u: per-thread spin/wait readout (no-op unless LL_SPIN_STATS=1 or LL_LOCK_TIMING=1)
@@ -2121,7 +2150,9 @@ static bool lkStepFrame(FrameCtx& F) {
       input.update(window->input());  // pumps OS events; actions for this frame
       const auto now = Clock::now();
       msInput = msBetween(tIn, now);
-      const float dt = float(std::min(0.1, secondsBetween(tLast, now)));
+      if (F.tLastUpd < tLast) F.tLastUpd = tLast;  // L6: dt since the last game.update, control passes included
+      const float dt = float(std::min(0.1, secondsBetween(F.tLastUpd, now)));
+      F.tLastUpd = now;
       const double frameMs = msBetween(tLast, now);
       worstMs = std::max(worstMs, frameMs);
       tLast = now;
@@ -2420,6 +2451,7 @@ static bool lkStepFrame(FrameCtx& F) {
         static const char* pinT = std::getenv("LL_RENDER_TIME");
         if (pinT) fp.timeSec = float(std::atof(pinT));
         bool lostNow = false;
+        if (lkDecoupled) F.ctl.noteSubmit(Clock::now());  // L6
         if (threewayOn) { rw.submit(fp); lostNow = rw.lost.load(); }  // LL_THREEWAY handshake (Proposed by JD; co-implemented by JD and Cortana)
         else if (swThreewayOn) { sw.submit(fp); lostNow = sw.lost.load(); }  // LL_THREEWAY, software path (Design B stage 1: async mailbox)
         else {
@@ -2495,7 +2527,7 @@ static bool lkStepFrame(FrameCtx& F) {
 #if !defined(__wasm__)
       else if (pacer.capFps() <= 0) std::this_thread::sleep_for(std::chrono::microseconds(500));  // gated pass, uncapped: do not spin
 #endif
-      F.pacerSleptMs = std::chrono::duration<double, std::milli>(pacer.endFrameAndWait()).count();  // render.fps_cap: sleep to the frame deadline (no-op when uncapped)
+      F.pacerSleptMs = lkDecoupled ? 0.0 : std::chrono::duration<double, std::milli>(pacer.endFrameAndWait()).count();  // L6: a cap spaces submits (ControlPacer), never the control loop  // render.fps_cap: sleep to the frame deadline (no-op when uncapped)
       msPresent = msBetween(tPresent, Clock::now());  // present = blit + swap (swap only on GPU backends)
       msRender = msBetween(tRender, tPresent);
       ++frames;

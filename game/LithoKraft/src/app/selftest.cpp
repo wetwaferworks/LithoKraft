@@ -74,7 +74,8 @@
 #include "litholattice/world/chunk_swarm.h"  // R4: cSlackHarvester
 #include "lithokraft/game/frame_budget.h"  // R4
 #include "lithokraft/game/view_mesh_gate.h"  // R4
-#include "lithokraft/game/settings.h"        // A4: render.fps_cap Settings field
+#include "lithokraft/game/settings.h"
+#include "control_timing_selftest.h"  // L6        // A4: render.fps_cap Settings field
 #include "lithokraft/game/settings_cvars.h"  // A4: render.fps_cap cvar row
 #include "litholattice/console/concmd.h"     // A4: cConsoleReg for the cvar flow check
 #include "litholattice/render/frame_pacer.h"  // A4: cFramePacer drive semantics
@@ -156,6 +157,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
      // explicit time points; the single measured check is bounded wide.
     using litholattice::cFramePacer;
     check(GameSettings{}.fpsCap == 0 && !GameSettings{}.vsync && GameSettings{}.swapImages == 3 && GameSettings{}.streamRadius == 8 && GameSettings{}.tickRadius == (kSignalU8 ? 16 : 6), "pacing: defaults uncapped FPS (2026-12-12 JD; was 30), V-sync off (2026-12-12 JD, L6; was on), triple buffering, render distance 8, sim distance 6 (JD 2026-10-24)");
+    lithokraft::runControlTimingSelfTest(check);  // L6 (JD 2026-12-12): input / placement timing at 30, 60, 144, 500 fps, V-sync on and off
     {  // JSON round-trip + load-side clamp (0..1000).
       const auto dir = uniqueTempDir("lithokraft-fpscap");
       const std::string path = (dir / "settings.json").string();

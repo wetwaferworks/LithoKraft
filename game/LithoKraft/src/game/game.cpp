@@ -22,6 +22,7 @@
 #include "lithokraft/game/NemoViewWindow.h"
 #include "litholattice/render/nemo_view.h"
 #include "litholattice/core/threeway.h"  // LL_THREEWAY (Proposed by JD; co-implemented by JD and Cortana)
+#include "lithokraft/game/control_timing.h"  // L6: repeatDue (real-time hold-to-repeat gate)
 #include "litholattice/mods/mod_interface.h"  // kPerm* for the script sandbox
 #include "litholattice/mods/mod_permissions.h"  // permissionBitForName (mcp grant/revoke)
 #include <algorithm>
@@ -4657,7 +4658,7 @@ void Game::handleWorldActions() {
   const bool inReach = st.hit && st.hitDist <= reach + 0.5f;
   if (input_.pressed(Action::Crawl)) crawlToggle_ = !crawlToggle_;  // D8: C toggles crawl
   const bool breakNow = input_.pressed(Action::Break) ||
-                        (input_.held(Action::Break) && nowT - lastBreakT_ >= std::chrono::milliseconds(250));
+                        (input_.held(Action::Break) && lithokraft::repeatDue(nowT, lastBreakT_, 250));
   if (breakNow && inReach) {
     sim_->edit({EditCmd::Kind::Break});
     lastBreakT_ = nowT;
@@ -4693,7 +4694,7 @@ void Game::handleWorldActions() {
   if (!input_.held(Action::Place) || !placeMoving) placeLockAxis_ = -1;
   const bool placeNow = input_.pressed(Action::Place) ||
                         (input_.held(Action::Place) && ((kPlaceNewCell && newTarget && placeMoving) ||
-                                                        nowT - lastPlaceT_ >= std::chrono::milliseconds(200)));
+                                                        lithokraft::repeatDue(nowT, lastPlaceT_, 200)));
   auto consumeOne = [&] {
     if (testWorld()) return;  // playtest 2026-10-16: infinite placement in the test world
     ItemStack& s = player_.inventory.hotbar()[size_t(hot_)];
