@@ -126,7 +126,13 @@ void main() {
   // kShadeDigits/Rep/Rnd, 24 = kShadeReadout3 (2026-12-04). Applied to vWorld before uVP (a drop after the MVP never moves clip Y).
   // Must match chunk.vert exactly. Render only: meshes and hashes are unchanged.
   if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21 || vMode == 24) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
+  // 2026-12-12 (JD polish1 item 7): Trace strips (modes 3/4 = kShadeStripTint0/1) are meshed one 1/16 step off their face
+  // (vertex positions are whole 1/16 units). Pull them back 0.9/16 along the face normal so they sit 0.1 px (0.00625 block)
+  // above the face. Render only: meshes and hashes are unchanged. Must match chunk.vert / vk/chunk_vert_body.glsl / software transformVertex.
+  if (vMode == 3 || vMode == 4) vWorld -= vNormal * (0.9 / 16.0);
   vec4 p = uVP * vec4(vWorld, 1.0);
   gl_Position = vec4(p.x, -p.y, (p.z + p.w) * 0.5, p.w);
+  // 2026-12-12 (JD polish1 item 7): depth bias for the strip (Vulkan 0..1 z, LESS_OR_EQUAL), same window offset as GL.
+  if (vMode == 3 || vMode == 4) gl_Position.z -= 1.0e-6 * gl_Position.w;
   if (revealHide) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);  // P7: not yet etched (whole triangle clipped)
 }

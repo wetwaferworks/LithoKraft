@@ -984,6 +984,14 @@ static void transformVertex(const PackedVertex& v, const float* mvp,
   if ((sm == kShadeReadout || sm == kShadeDigits || sm == kShadeDigitsRep || sm == kShadeDigitsRnd || sm == kShadeReadout3)
       && (v.faceAo & 7) == 2)
     y -= 3.0f / 64.0f;
+  // 2026-12-12 (JD polish1 item 7): Trace strips sit 0.1 px above their face (meshed 1 px off; pulled back 0.9 px
+  // along the face normal), the CPU mirror of chunk.vert. Render only.
+  const bool lkStrip = sm == kShadeStripTint0 || sm == kShadeStripTint1;
+  if (lkStrip) {
+    static constexpr float kN[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const int f = v.faceAo & 7;
+    if (f < 6) { x -= kN[f][0] * (0.9f / 16.0f); y -= kN[f][1] * (0.9f / 16.0f); z -= kN[f][2] * (0.9f / 16.0f); }
+  }
   // MVP transform (column-major 4x4)
   float cx = mvp[0]*x + mvp[4]*y + mvp[8]*z + mvp[12];
   float cy = mvp[1]*x + mvp[5]*y + mvp[9]*z + mvp[13];
@@ -998,6 +1006,7 @@ static void transformVertex(const PackedVertex& v, const float* mvp,
   out[0] = (cx * invW * 0.5f + 0.5f) * width;
   out[1] = (1.0f - (cy * invW * 0.5f + 0.5f)) * height;  // flip Y
   out[2] = cz * invW;  // depth 0..1
+  if (lkStrip) out[2] -= 6.0e-5f;  // 2026-12-12 (JD polish1 item 7): strip depth bias (about two 16-bit depth steps toward the camera)
   out[3] = cw;
 }
 

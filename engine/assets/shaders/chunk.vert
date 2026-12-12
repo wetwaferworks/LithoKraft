@@ -44,5 +44,11 @@ void main() {
   // kShadeDigits/Rep/Rnd, 24 = kShadeReadout3 (2026-12-04). Applied to vWorld before uVP, so position and lighting both move.
   // Must match vk/chunk_vert_body.glsl exactly. Render only: meshes and hashes are unchanged.
   if ((vMode == 15 || vMode == 19 || vMode == 20 || vMode == 21 || vMode == 24) && vNormal.y > 0.5) vWorld.y -= 3.0 / 64.0;
+  // 2026-12-12 (JD polish1 item 7): Trace strips (modes 3/4 = kShadeStripTint0/1) are meshed one 1/16 step off their face
+  // (vertex positions are whole 1/16 units). Pull them back 0.9/16 along the face normal so they sit 0.1 px (0.00625 block)
+  // above the face. Render only: meshes and hashes are unchanged. Must match chunk.vert / vk/chunk_vert_body.glsl / software transformVertex.
+  if (vMode == 3 || vMode == 4) vWorld -= vNormal * (0.9 / 16.0);
   gl_Position = uVP * vec4(vWorld, 1.0);
+  // 2026-12-12 (JD polish1 item 7): depth bias for the strip (GL NDC z, LEQUAL): a hair toward the camera so the 0.1 px lift never z-fights.
+  if (vMode == 3 || vMode == 4) gl_Position.z -= 2.0e-6 * gl_Position.w;
 }

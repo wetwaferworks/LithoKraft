@@ -1171,6 +1171,27 @@ void cLithoKraftAppearance::meshCustom(const CustomBlock& cell, MeshWriter& out)
   const FaceLook fl{uint8_t(ch ? kShadeStripTint1 : kShadeStripTint0), uint8_t(baked ? (sv | 128) : (kSignalU8 ? sv : int(stValue(cell.state)))), uint8_t(wireFine)};
   if (hanging) out.face(cell, 3, clo, chi, wm, fl, (4 - rot) & 3);
   else out.face(cell, 2, lo, hi, wm, fl, rot);
+  // 2026-12-12 (JD polish1 item 8): Trace climbing a block side. The arm loop above already links a wire to a same-channel
+  // wire one step up a side (the sim's up / down step link); when that side block is a sturdy cube (wireStepSturdy), draw a
+  // vertical straight strip on the block's face toward this cell, meshed 1 px off the face like the floor strip (the shaders
+  // pull it to 0.1 px with the same depth bias). Render only: no sim, state or hash input changes.
+  if (!hanging && !upBlocked && arms)
+    for (int d = 0; d < 4; ++d) {
+      if (!(arms >> d & 1)) continue;
+      const BlockDef up = reg.def(cell.neighbor(kDirX[d], 1, kDirZ[d]));
+      if (roleOf(up) != SimRole::Wire || up.channel != def.channel || !wireStepSturdy(cell.neighbor(kDirX[d], 0, kDirZ[d]))) continue;
+      const FaceMaterial* sm = nullptr;
+      if (v3) { std::snprintf(nm, sizeof nm, "trace3_%s_trace", ch ? "blue" : "red"); sm = cell.materials.named(nm); }
+      else if (baked) { std::snprintf(nm, sizeof nm, "tow_%s_trace_s%02d", ch ? "blue" : "red", sv); sm = cell.materials.named(nm); }
+      const FaceMaterial& smat = sm ? *sm : cell.materials.wirePiece(cell.id, WirePiece::Straight);
+      const FaceLook sfl{fl.mode, uint8_t(sm && baked ? (sv | 128) : fl.value), fl.fine};
+      int sl[3] = {0, 0, 0}, sh[3] = {16, 16, 16}, sf = 0;
+      if (kDirX[d] > 0) { sl[0] = 15; sf = 1; }
+      else if (kDirX[d] < 0) { sh[0] = 1; sf = 0; }
+      else if (kDirZ[d] > 0) { sl[2] = 15; sf = 5; }
+      else { sh[2] = 1; sf = 4; }
+      out.face(cell, sf, sl, sh, smat, sfl, 0);
+    }
   // 2026-10-24 CloudAtlas connector arms (placeholder, visual only): at each real component port
   // the strip climbs into the component: riser [6,0,0]-[10,3,1] at that edge (north-local, turned
   // to the port side), meeting the 2/16 slab pads at y 2..3 (full blocks: it just meets the face).
