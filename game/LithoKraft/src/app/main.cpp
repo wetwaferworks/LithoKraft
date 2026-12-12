@@ -966,7 +966,41 @@ static void lkConsoleTopmost() {
 #endif
 }
 
+// 2026-12-12 (JD, L6): on Windows the game is a GUI-subsystem exe (CMake LK_WIN_GUI), so no console
+// window opens. When nothing captured stdout / stderr (no file or pipe handed to us), both go to
+// <exe folder>/logs/LithoKraft-console.log (previous run kept as LithoKraft-console.prev.log),
+// unbuffered so crash output is never lost. Redirected runs (selftest harness, ctest, MCP pipes)
+// keep their handles untouched. No-op on console builds and off Windows.
+static void lkGuiStdioToLog() {
+#if defined(_WIN32) && defined(LK_WIN_GUI)
+  auto captured = [](DWORD id) {
+    HANDLE h = GetStdHandle(id);
+    if (!h || h == INVALID_HANDLE_VALUE) return false;
+    const DWORD t = GetFileType(h);
+    return t == FILE_TYPE_DISK || t == FILE_TYPE_PIPE;
+  };
+  const bool outCap = captured(STD_OUTPUT_HANDLE), errCap = captured(STD_ERROR_HANDLE);
+  if (outCap && errCap) return;
+  namespace fs = std::filesystem;
+  wchar_t buf[4096] = {};
+  const DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(sizeof(buf) / sizeof(buf[0])));
+  if (n == 0 || n >= DWORD(sizeof(buf) / sizeof(buf[0]))) return;
+  std::error_code ec;
+  const fs::path dir = fs::path(buf).parent_path() / "logs";
+  fs::create_directories(dir, ec);
+  const fs::path log = dir / "LithoKraft-console.log";
+  if (fs::exists(log, ec)) fs::rename(log, dir / "LithoKraft-console.prev.log", ec);
+  { FILE* t = nullptr; if (_wfopen_s(&t, log.c_str(), L"w") == 0 && t) std::fclose(t); }
+  FILE* f = nullptr;
+  if (!outCap && _wfreopen_s(&f, log.c_str(), L"a", stdout) == 0) std::setvbuf(stdout, nullptr, _IONBF, 0);
+  if (!errCap && _wfreopen_s(&f, log.c_str(), L"a", stderr) == 0) std::setvbuf(stderr, nullptr, _IONBF, 0);
+  std::fprintf(errCap ? stdout : stderr, "LithoKraft console log (GUI build, no console window): stdout%s, stderr%s\n",
+               outCap ? " captured elsewhere" : " here", errCap ? " captured elsewhere" : " here");
+#endif
+}
+
 int main(int argc, char** argv) {
+  lkGuiStdioToLog();  // 2026-12-12 (JD, L6): GUI exe, console output to logs\LithoKraft-console.log
   if (litholattice::argsRequestTestMode(argc, argv)) litholattice::quietCrtDialogsForTests();  // CRT asserts -> stderr in test modes
   lkConsoleTopmost();
   GameConfig cfg;

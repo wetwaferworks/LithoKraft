@@ -86,6 +86,16 @@ else()
   set_target_properties(lithokraft PROPERTIES OUTPUT_NAME LithoKraft
                         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
+# 2026-12-12 (JD, L6): no console window. The Windows game exe is a GUI-subsystem app
+# (/SUBSYSTEM:WINDOWS) that keeps main() through mainCRTStartup; stdout / stderr go to
+# logs/LithoKraft-console.log next to the exe unless a caller redirected them (main.cpp lkGuiStdioToLog).
+# -DLK_WIN_CONSOLE=ON builds the old console exe.
+option(LK_WIN_CONSOLE "Windows: build the game exe as a console app (old behaviour)" OFF)
+if(WIN32 AND MSVC AND NOT LK_WEB AND NOT LK_WIN_CONSOLE)
+  set_target_properties(lithokraft PROPERTIES WIN32_EXECUTABLE ON)
+  target_link_options(lithokraft PRIVATE /ENTRY:mainCRTStartup)
+  target_compile_definitions(lithokraft PRIVATE LK_WIN_GUI=1)
+endif()
 if(LITHOKRAFT_DEV_BUILD)
   target_compile_definitions(lithokraft PRIVATE LITHOKRAFT_DEV_SCRIPTS_DIR="${LithoKraft_SOURCE_DIR}/scripts")
 endif()

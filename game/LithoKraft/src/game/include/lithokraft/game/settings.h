@@ -45,7 +45,7 @@ struct GameSettings {
   /// Renderer backend at startup: "vulkan" (shipped default, JD 2026-10-30), "software" or "gl33" (JD 2026-10-24).
   /// Settings > Graphics > Renderer saves the world and relaunches with it; --renderer still wins.
   std::string renderer = "vulkan";
-  bool vsync = true;      ///< 2026-10-24 (JD): default ON. boot-only: the window is created with it
+  bool vsync = false;     ///< 2026-12-12 (JD, L6): default OFF (Play-L5 ran --no-vsync at ~500 fps; V-sync on = Vulkan FIFO = 60 fps on a 60 Hz monitor). Was ON (2026-10-24). boot-only: the window is created with it
   int tps = 32;           ///< one of kSettingsTpsModes (kDefaultTps)
   int tickRadius = kSignalU8 ? 16 : 6;  ///< 8-bit Trace (LK_SIGNAL_U8): default 16 chunks with the flag on (saved values kept). 2026-10-24 (JD): default 6. simulation distance, 0..512 chunks; boot-only. F56-10 (JD 2026-10-17): default 8; 16/32 are stress-test options; env LL_SIM_TICK_RADIUS (was 16 since F55-5)
   bool euv = true;        ///< the lithographed EUV-tier sim domain
