@@ -4571,6 +4571,67 @@ int runSignalSelfTest() {
         }
         check(ok, "IF-OR fuzz: 10k ticks output only 0 or 64");
       }
+      // 2026-12-12 (JD polish2, Iffor): full-range (0..kMaxSignal) truth table, 8-bit timing and a determinism hash line.
+      {
+        bool full = true;
+        for (int a = 0; a <= kMaxSignal; ++a)
+          for (int b = 0; b <= kMaxSignal; ++b) {
+            full = full && iforApply(cIfOr::kEq, a, b) == ((a == b) ? kMaxSignal : 0) && iforApply(cIfOr::kNe, a, b) == ((a != b) ? kMaxSignal : 0) &&
+                   iforApply(cIfOr::kGt, a, b) == ((a > b) ? kMaxSignal : 0) && iforApply(cIfOr::kGe, a, b) == ((a >= b) ? kMaxSignal : 0) &&
+                   iforApply(cIfOr::kLt, a, b) == ((a < b) ? kMaxSignal : 0) && iforApply(cIfOr::kLe, a, b) == ((a <= b) ? kMaxSignal : 0);
+          }
+        check(full, "IFFOR TRUTH (polish2): every op on every A, B pair 0..kMaxSignal, output kMaxSignal or 0; out-of-range pins saturate");
+        check(iforApply(cIfOr::kGt, kMaxSignal + 40, kMaxSignal) == 0 && iforApply(cIfOr::kGe, -5, 0) == kMaxSignal,
+              "IFFOR TRUTH (polish2): pins saturate to 0..kMaxSignal before comparing");
+      }
+      if constexpr (kSignalU8) {
+        const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+        ComponentInputs in;
+        ComponentMemory m{};
+        CellState st = makeState(0, f, cIfOr::kEq, false);
+        in.side[size_t(B)] = 200; in.side[size_t(L)] = 199; in.side[size_t(R)] = 150;  // 150 = >= band (128-170)
+        ComponentStep k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        const bool t0 = k.out == 0;
+        k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        const bool t1 = k.out == 255;
+        in.side[size_t(R)] = 220;  // <= band (213-255): 200 <= 199 is false
+        k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        const bool t2 = k.out == 255;  // still the previous result (1-tick delay)
+        k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        const bool t3 = k.out == 0;
+        in.side[size_t(R)] = 0;  // unpowered pin: the static Use operator (==)
+        in.side[size_t(L)] = 200;
+        k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        k = io.tick(in, st, m); m.out = uint8_t(k.out); st = k.state;
+        const bool t4 = k.out == 255;
+        check(t0 && t1 && t2 && t3 && t4, "IFFOR TIMING (polish2, 8-bit): 200 >= 199 (pin 150) publishes 255 one tick later; pin 220 (<=) drops to 0 one tick after the change; pin 0 uses the static ==");
+      }
+      {
+        auto run = [&]() {
+          const int f = 0, B = dirBack(f), L = dirLeft(f), R = dirRight(f);
+          ComponentInputs in;
+          ComponentMemory m{};
+          CellState st = makeState(0, f, 0, false);
+          uint32_t rng = 0x1FF0C0DEu;
+          auto rnd = [&]() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+          uint64_t h = 1469598103934665603ull;
+          for (int t = 0; t < 10000; ++t) {
+            in.side[size_t(B)] = int(rnd() % uint32_t(kMaxSignal + 1));
+            in.side[size_t(L)] = int(rnd() % uint32_t(kMaxSignal + 1));
+            in.side[size_t(R)] = int(rnd() % uint32_t(kMaxSignal + 1));
+            if (t % 997 == 0) st = *io.use(st, m);
+            const ComponentStep k = io.tick(in, st, m);
+            m.out = uint8_t(k.out);
+            st = k.state;
+            h = (h ^ uint64_t(k.out)) * 1099511628211ull;
+            h = (h ^ uint64_t(st)) * 1099511628211ull;
+          }
+          return h;
+        };
+        const uint64_t h1 = run(), h2 = run();
+        std::printf("  IFFOR determinism (polish2) 10k ticks 0..%d: hash %016llx vs %016llx\n", kMaxSignal, (unsigned long long)h1, (unsigned long long)h2);
+        check(h1 == h2, "IFFOR DETERMINISM (polish2): two identical 10k-tick runs give the same output / state hash");
+      }
     }
 
     {  // ---- Countor ----
