@@ -234,6 +234,9 @@ class Game {
   bool streamSettled() const;
   /// First unmet settle condition ("footprint", "l0-hold", ...), or nullptr when settled.
   const char* streamUnsettledReason() const;
+  /// 2026-12-12 (JD polish1): boot-screen readiness: every footprint column resident and every column
+  /// not held by the L0 neighbour hold has its first mesh back. Held edge columns mesh in play.
+  bool streamBootReady() const;
   /// Columns in the stream footprint around the player (the radius the settle check covers).
   size_t streamFootprintColumns() const;
   /// --stream-bench: feed every footprint column to the tracker; true once all are streamed in.

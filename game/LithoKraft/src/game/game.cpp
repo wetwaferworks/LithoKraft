@@ -2621,6 +2621,26 @@ const char* Game::streamUnsettledReason() const {
   return nullptr;
 }
 
+// 2026-12-12 (JD polish1): the boot screen waited on "l0-hold" until its 15 s cap: under the launch
+// menu the sim is paused, so the hold (measured in world ticks) never expired for the footprint
+// edge columns whose outer neighbours are not loaded. Boot only needs every footprint column
+// resident and every unheld column meshed. Read-only: no sim, stream or hash input changes.
+bool Game::streamBootReady() const {
+  if (!streamer_ || !active_) return true;
+  if (!streamCentreSet_) return false;
+  const int pcx = streamCx_, pcz = streamCz_;
+  const int r = effectiveStreamRadius(cfg_);
+  for (int dz = -r; dz <= r; ++dz)
+    for (int dx = -r; dx <= r; ++dx) {
+      const int dist = cfg_.diamondStreamArea ? std::abs(dx) + std::abs(dz) : std::max(std::abs(dx), std::abs(dz));
+      if (dist > r) continue;
+      if (!active_->chunks.column(pcx + dx, pcz + dz)) return false;
+      const uint64_t key = ChunkKey::make(pcx + dx, pcz + dz);
+      if (!l0Hold_.isHeld(key) && colMeshPending_.count(key)) return false;
+    }
+  return true;
+}
+
 size_t Game::streamFootprintColumns() const {
   const int r = effectiveStreamRadius(cfg_);
   size_t n = 0;
@@ -3837,6 +3857,7 @@ void Game::beginBoot(const std::string& label, const std::string& thenSpawn, boo
     else if (cur >= 0) name = cat[size_t(cur)].title;
   }
   boot_.active = true;
+  ui_.setMenuBootHidden(true);  // 2026-12-12 (JD polish1): no menu buttons behind the loading box
   bootScreen_.open(ui_.root(), std::max(1.f, ui_.root().theme().scale()), "LithoKraft",
                    name.empty() ? std::string("LOADING THE WAFER") : "LOADING " + upperAscii(name), [this] { finishBoot(); });
   bootScreen_.log("World build ...... OK");
@@ -3852,6 +3873,7 @@ void Game::finishBoot() {
   const double secs = boot_.seconds;
   boot_.active = false;
   boot_.play = false;
+  ui_.setMenuBootHidden(false);  // 2026-12-12 (JD polish1): restore the launch menu hidden by beginBoot
   if (wasActive) logInfo("boot: complete after %.1f s", secs);
   if (play) {
     if (spawn.empty()) enterPlay();
@@ -3880,7 +3902,7 @@ void Game::tickBoot(float dt) {
     boot_.seconds += double(std::max(0.f, dt));
     const size_t total = streamFootprintColumns();
     const size_t have = std::min(total, streamFootprintResident());
-    const bool settled = streamSettled();
+    const bool settled = streamSettled() || streamBootReady();  // 2026-12-12 (JD polish1): l0-hold edges no longer hold the boot to the 15 s cap
     if (!boot_.residentLogged && have != boot_.lastResident) {
       boot_.lastResident = have;
       bootScreen_.updateLastLog("Columns .......... " + std::to_string(have) + "/" + std::to_string(total));

@@ -1605,9 +1605,17 @@ int main(int argc, char** argv) {
   }
   cfg.materials = &materials;
   const std::vector<std::filesystem::path> modPacks = scanMods(argv[0]);
+  // 2026-12-12 (JD polish1): startup timing lines split the long unlogged startup stretch (log only).
+  const auto lkT0 = std::chrono::steady_clock::now();
   cResourceMgr resources(packStack(assets, pack, extraPacks, modPacks));  // outlives the game (mesh jobs)
+  const auto lkT1 = std::chrono::steady_clock::now();
   resources.reload();
+  const auto lkT2 = std::chrono::steady_clock::now();
   resources.apply(*renderer);
+  const auto lkT3 = std::chrono::steady_clock::now();
+  logInfo("startup: pack stack %.0f ms, resources reload (decode) %.0f ms, resources apply (renderer upload / shaders) %.0f ms",
+          std::chrono::duration<double, std::milli>(lkT1 - lkT0).count(), std::chrono::duration<double, std::milli>(lkT2 - lkT1).count(),
+          std::chrono::duration<double, std::milli>(lkT3 - lkT2).count());
   cAudioEngine audio;  // outlives the output device and the game
   std::unique_ptr<IAudioOutput> audioOut;
   if (mute) {

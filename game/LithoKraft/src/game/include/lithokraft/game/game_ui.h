@@ -153,6 +153,8 @@ class cGameUi {
   void openMenu(const std::string& version);
   void closeMenu();
   bool menuOpen() const { return menu_ != nullptr; }
+  /// 2026-12-12 (JD polish1): hide the launch menu while the boot / loading screen is up (restored after).
+  void setMenuBootHidden(bool hidden);
   /// The settings screen (a modal over the menu or the pause dialog).
   void openSettings(const GameSettings& current);
   void closeSettings();
@@ -350,6 +352,7 @@ class cGameUi {
   std::array<ui::cButton*, 5> creativeTabBtns_{};
   void rebuildCreativePalette();             // rebuilds paletteHost_'s children for the current tab/filter/groups
   ui::cWidget* menu_ = nullptr;
+  bool menuBootHidden_ = false;  ///< 2026-12-12 (JD polish1): launch menu hidden under the boot screen
   float menuScale_ = 0;  // UI scale the menu was built for (0 = not built)
   std::string version_;
   ui::cDialog* settings_ = nullptr;

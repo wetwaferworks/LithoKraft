@@ -852,7 +852,7 @@ void cGameUi::openMenu(const std::string& version) {
   footerR.setId("menu-mode");
   footerR.setLayout(ui::Layout::at({1, 1}, {1, 1}, {-12 * k, -12 * k}));
   menu_ = &m;
-  if (settings_) m.setVisible(false);  // 2026-10-16: a rebuild under an open Settings dialog stays hidden
+  if (settings_ || menuBootHidden_) m.setVisible(false);  // 2026-10-16: a rebuild under an open Settings dialog stays hidden; 2026-12-12: also under the boot screen
   ui_.setFocus(&play);
 }
 
@@ -861,6 +861,13 @@ void cGameUi::closeMenu() {
   ui::cWidget* m = menu_;
   menu_ = nullptr;
   ui_.destroyLater(ui_.root().removeChild(*m));
+}
+
+// 2026-12-12 (JD polish1): the menu stays hidden while the boot / loading screen is open, so its
+// buttons never show around the small loading box (same approach as openSettings).
+void cGameUi::setMenuBootHidden(bool hidden) {
+  menuBootHidden_ = hidden;
+  if (menu_) menu_->setVisible(!hidden && !settings_);
 }
 
 void cGameUi::rebuildMenu() {
@@ -1148,7 +1155,7 @@ void cGameUi::openSettings(const GameSettings& cur) {
   // Cortana 2026-10-16 (standards review): hide the launch menu while Settings is open (its
   // buttons bled around the dialog); shown again when the dialog closes.
   if (menu_) menu_->setVisible(false);
-  dlg.on("close", [this](ui::cWidget&) { settings_ = nullptr; if (menu_) menu_->setVisible(true); });
+  dlg.on("close", [this](ui::cWidget&) { settings_ = nullptr; if (menu_) menu_->setVisible(!menuBootHidden_); });
   settings_ = &dlg;
 }
 
@@ -1157,7 +1164,7 @@ void cGameUi::closeSettings() {
   ui::cDialog* d = settings_;
   settings_ = nullptr;  // closeModal emits no "close": no callback for a close the game asked for
   ui_.closeModal(*d);
-  if (menu_) menu_->setVisible(true);  // 2026-10-16: restore the menu hidden by openSettings
+  if (menu_) menu_->setVisible(!menuBootHidden_);  // 2026-10-16: restore the menu hidden by openSettings
 }
 
 void cGameUi::closePause() {
