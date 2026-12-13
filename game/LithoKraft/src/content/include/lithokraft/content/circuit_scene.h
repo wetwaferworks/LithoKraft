@@ -60,10 +60,10 @@ int buildFacingsScene(ChunkMap& world, int x0, int y, int z0);
 /// pixel with that pixel's Memor address); a Red Via carries the feed straight up to the row.
 FramebufferLayout buildWallPixelScene(ChunkMap& world, int x0, int y, int zw, int width, int rows);
 /// 2026-12-03 (fix batch): x step between neighbouring Catchor pixels in the wall-pixel and pattern-wall screens.
-/// Flag on, the Catchor v2 data line is its LEFT face and any component there counts as a wired (silent -> writes 0)
-/// data line, so packed Catchors (pitch 1) blank every pixel but the first of a row. Pitch 2 leaves the left face
-/// empty (unwired: the Catchor writes its matched channel, the caught value). Flag off: 1, the scenes as before.
-inline constexpr int kCatchorPixelPitch = kSignalU8 ? 2 : 1;
+/// 2026-12-12 (L7): pitch 1 for both flags. Since Douglas's Catchor packed-row rule (94bc8248) the Catchor v2 data line (its LEFT
+/// face) counts as wired only when the neighbour's output faces that face, so packed Catchors (pitch 1) each fire and write the
+/// matched channel; the old pitch-2 gap (flag on) is no longer needed.
+inline constexpr int kCatchorPixelPitch = 1;
 
 /// Static pattern colour (palette index 1-64) of screen pixel (i, r), r = 0 the bottom row.
 /// "checkers" (8 x 8 squares, 2 colours) or "circles" (concentric rings, <= 16 colours).
