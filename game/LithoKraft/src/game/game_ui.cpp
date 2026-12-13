@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <cstring>  // L8 opt 09: memcmp / memcpy of the vitals key
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,9 +18,18 @@
 namespace lithokraft {
 namespace {
 
+// L8 opt 08: join into a caller-owned buffer (capacity kept across frames); joinLines() is the same text.
+void joinLinesInto(std::string& out, const std::vector<std::string>& lines) {
+  out.clear();
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (i) out += '\n';
+    out += lines[i];
+  }
+}
+
 std::string joinLines(const std::vector<std::string>& lines) {
   std::string out;
-  for (size_t i = 0; i < lines.size(); ++i) out += (i ? "\n" : "") + lines[i];
+  joinLinesInto(out, lines);
   return out;
 }
 
@@ -152,7 +162,7 @@ void cGameUi::rebuildHud() {
   for (int i = 0; i < kHotbarSlots; ++i) {
     ui::cSlot& slot = barRows[twoRows && i >= hotbarCols() ? 1 : 0]->add<ui::cSlot>(ui::Vec2{40 * k * hotbarScale_, 40 * k * hotbarScale_});  // kHotbarScale (JD 2026-10-25)
     slot.setScale(hotbarScale_ / kInventoryScale);  // frame + caption grow with the slot (relative to the base cell, so --icon-scale grows them too)
-    slot.setStyleClass("hotbar_slot");  // C9 2026-11-12 (JD): own outline class; D9: #8A2EFF, 3 px
+    slot.setStyleClass("hotbar_slot");  // C9 2026-11-12 (JD): own outline class; D9: #8A2EFF, 3 px; L8: #B266FF, 4 px x slot scale
     // 2026-10-24 (JD): one row of 16; captions are the direct-select keys (1..9, 0), slots 11..16 are wheel-only.
     slot.setCaption(i < 9 ? std::to_string(i + 1) : i == 9 ? std::string("0") : std::string()).setData(i);
     slot.on("click", [this](ui::cWidget& w) {
@@ -160,6 +170,8 @@ void cGameUi::rebuildHud() {
     });
     slots_[size_t(i)] = &slot;
   }
+  hotbarShownValid_ = false;  // L8 opt 09: fresh slot widgets and name label know nothing yet
+  slotNameKeyValid_ = false;
   slotName_ = &hud_->add<ui::cLabel>();
   slotName_->setLayout(ui::Layout::at({0.5f, 1}, {0.5f, 1}, {0, -(hotbarHeightUnits() * hotbarScale_ + 6 + 24) * k}));
   lookName_ = &hud_->add<ui::cLabel>();  // 2026-10-16 (JD): one line above the held-item name
@@ -735,40 +747,43 @@ void cGameUi::openInventory(int selectedSlot, const std::vector<ItemStack>& carr
       }
     }
     // Hotbar section: spans the inventory sub-frame's full width under
-    // BOTH the grid and the Agent panel (the mock). Head row: "Hotbar"
-    // left, the hover readout centred (the mock's Selected line's
-    // place). The 18 slots (Left Hand, 16, Right Hand... hands
-    // OUTSIDE the 16) are one fit grid: cells solved from the
-    // section's width, so both hands always sit inside the row.
+    // BOTH the grid and the Agent panel (the mock).
+    // L8 2026-12-13 (JD idea, Seven): the hands moved up one row. The head row is
+    // [Left Hand slot]["Left Hand"][hover readout, flex][ "Right Hand"][Right Hand slot]:
+    // the Left Hand slot left-aligned over the hotbar's left end, the Right Hand slot
+    // right-aligned over its right end, labels inboard of their slots. One horizontal
+    // stack, so labels, slots and the hover readout never overlap (the readout takes
+    // only the width left between the labels). The 16 hotbar slots are then the whole
+    // fit-grid row (bigger cells). Flat indices are unchanged: hands stay 16 / 17.
     auto& hotHead = rightCol.add<ui::cStackPanel>(ui::Orientation::Horizontal, 6 * k);
+    hotHead.setId("creative-hand-row");
     // 2026-12-03 (JD): the "Hotbar" header is gone; the hover readout keeps the row.
+    byFlat[16] = &fillSlot(hotHead, 16, "creative-hand-l", {kInvHandSlotUnits * k, kInvHandSlotUnits * k});
+    auto& lhLab = hotHead.add<ui::cLabel>("Left Hand", "hud_small");
+    lhLab.setId("creative-hand-l-label");
     inventoryHover_ = &hotHead.add<ui::cLabel>(" ", "hud_small");
+    hoverKey_ = ~0ull;  // L8 opt 09: new hover label (and agent bars): the next update pushes fresh text
+    vitalsShownValid_ = false;
     inventoryHover_->setCentered(true);
     {
       ui::Layout lay;
       lay.flex = 1;
       inventoryHover_->setLayout(lay);
     }
-    auto& hotGrid = rightCol.add<ui::cGridPanel>(18, ui::Vec2{30 * k, 30 * k}, kInvHotbarGapUnits * k);  // 2026-12-04 (JD): gap from kInvHotbarGapUnits (was 3); cells still solve from the row width
+    auto& rhLab = hotHead.add<ui::cLabel>("Right Hand", "hud_small");
+    rhLab.setId("creative-hand-r-label");
+    byFlat[17] = &fillSlot(hotHead, 17, "creative-hand-r", {kInvHandSlotUnits * k, kInvHandSlotUnits * k});
+    auto& hotGrid = rightCol.add<ui::cGridPanel>(kInvHotbarSlots, ui::Vec2{30 * k, 30 * k}, kInvHotbarGapUnits * k);  // 2026-12-04 (JD): gap from kInvHotbarGapUnits (was 3); cells still solve from the row width. L8: 16 columns (was 18 with the hands)
     hotGrid.setId("creative-hotbar");
     hotGrid.setFitWidth(true);
-    byFlat[16] = &fillSlot(hotGrid, 16, "creative-hand-l", {30 * k, 30 * k});
     for (int i = 0; i < kInvHotbarSlots; ++i) byFlat[size_t(i)] = &fillSlot(hotGrid, i, "creative-hotbar-slot", {30 * k, 30 * k});
-    byFlat[17] = &fillSlot(hotGrid, 17, "creative-hand-r", {30 * k, 30 * k});
-    // Hand labels under the hand cells, anchored at the cells' centres
-    // (1/36 and 35/36 of the row), "keys 1-8" centred beneath.
+    // "keys 1-8" centred beneath the hotbar (the hand labels moved up with the hands).
     auto& hotLabels = rightCol.add<ui::cWidget>();
     hotLabels.setLayout(ui::Layout::sized({0, 15 * k}));
-    auto& lhLab = hotLabels.add<ui::cLabel>("Left Hand", "hud_small");
-    lhLab.setCentered(true);
-    lhLab.setLayout(ui::Layout::at({1.f / 36.f, 0}, {0.5f, 0}));
     auto& keysLab = hotLabels.add<ui::cLabel>("keys 1-8", "hud_small");
     keysLab.setCentered(true);
     keysLab.setColor({0.62f, 0.66f, 0.75f, 1.f});
     keysLab.setLayout(ui::Layout::at({0.5f, 0}, {0.5f, 0}));
-    auto& rhLab = hotLabels.add<ui::cLabel>("Right Hand", "hud_small");
-    rhLab.setCentered(true);
-    rhLab.setLayout(ui::Layout::at({35.f / 36.f, 0}, {0.5f, 0}));
   }
   // carrySlots_ must be the flat order for refreshCarry: rebuild it from
   // byFlat (fillSlot pushed in layout order above).
@@ -1229,18 +1244,25 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
   splash_->setVisible(age_ < kSplashSeconds);
   debugPanel_->setVisible(!m.debugLines.empty() && !menu_ && !inventory_);  // 2026-10-31 (JD): hidden under the inventory  // Playtest 1 #5: not over the main menu
   {  // split around the "look: " line (red); with no look line everything stays in debugText_
-    std::vector<std::string> pre, post;
-    std::string look;
-    bool seen = false;
+    // L8 opt 08: no per-frame vectors or line copies: the two joined texts are built straight into reused buffers.
+    static const std::string kNoText;
+    std::string& pre = textScratch_[0];
+    std::string& post = textScratch_[1];
+    pre.clear();
+    post.clear();
+    const std::string* look = nullptr;
+    size_t preN = 0, postN = 0;
     for (const std::string& ln : m.debugLines) {
-      if (!seen && ln.rfind("look: ", 0) == 0) { look = ln; seen = true; }
-      else (seen ? post : pre).push_back(ln);
+      if (!look && ln.rfind("look: ", 0) == 0) { look = &ln; continue; }
+      std::string& dst = look ? post : pre;
+      if ((look ? postN : preN)++) dst += '\n';
+      dst += ln;
     }
-    debugText_->setText(joinLines(pre));
-    debugLook_->setText(look);
-    debugLook_->setVisible(seen);  // after the panel's own flip above: membership already settled, this routes dynamic
-    debugTextPost_->setText(joinLines(post));
-    debugTextPost_->setVisible(!post.empty());
+    debugText_->setText(pre);
+    debugLook_->setText(look ? *look : kNoText);
+    debugLook_->setVisible(look != nullptr);  // after the panel's own flip above: membership already settled, this routes dynamic
+    debugTextPost_->setText(post);
+    debugTextPost_->setVisible(postN != 0);
   }
   tickPanel_->setVisible(!m.tickLine.empty() && !menu_);  // visibility before the text below: a first show then paints once, not twice
   if (!m.tickLine.empty()) {
@@ -1248,20 +1270,30 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
     tickText_->setText(m.tickLine);
     tickText_->setColor(kLv[m.tickLevel < 0 ? 0 : m.tickLevel > 3 ? 3 : m.tickLevel]);
   }
-  controlsText_->setText(joinLines(m.controlLines));
+  joinLinesInto(textScratch_[0], m.controlLines);  // L8 opt 08: reused buffer, compare-before-copy in setText
+  controlsText_->setText(textScratch_[0]);
   if (agentHealth_) {  // Item 4: the creative screen's Agent bars follow the model
-    auto bar = [](ui::cProgressBar* b, ui::cLabel* val, int v, int mx) {
-      b->setValue(mx > 0 ? float(v) / float(mx) : 0.f);
-      if (val) val->setText(std::to_string(v) + "\\" + std::to_string(mx));
-    };
-    bar(agentHealth_, agentHealthVal_, m.vitHealth, m.vitHealthMax);
-    bar(agentKharge_, agentKhargeVal_, m.vitKharge, m.vitKhargeMax);
-    agentStatic_->setValue(1.f);
-    if (agentStaticVal_) agentStaticVal_->setText(std::to_string(m.vitStatic));
+    // L8 opt 09: the five vitals numbers rarely move; skip the six to_string / concat builds while they hold.
+    const int vit[5] = {m.vitHealth, m.vitHealthMax, m.vitKharge, m.vitKhargeMax, m.vitStatic};
+    if (!vitalsShownValid_ || std::memcmp(vit, vitalsShown_, sizeof vit) != 0) {
+      std::memcpy(vitalsShown_, vit, sizeof vit);
+      vitalsShownValid_ = true;
+      auto bar = [](ui::cProgressBar* b, ui::cLabel* val, int v, int mx) {
+        b->setValue(mx > 0 ? float(v) / float(mx) : 0.f);
+        if (val) val->setText(std::to_string(v) + "\\" + std::to_string(mx));
+      };
+      bar(agentHealth_, agentHealthVal_, m.vitHealth, m.vitHealthMax);
+      bar(agentKharge_, agentKhargeVal_, m.vitKharge, m.vitKhargeMax);
+      agentStatic_->setValue(1.f);
+      if (agentStaticVal_) agentStaticVal_->setText(std::to_string(m.vitStatic));
+    }
   }
   banner_->setVisible(!m.bannerLines.empty());
-  bannerTitle_->setText(m.bannerLines.empty() ? std::string() : m.bannerLines.front());
-  bannerText_->setText(m.bannerLines.size() > 1 ? m.bannerLines[1] : std::string());
+  {  // L8 opt 08: lvalue operands (no per-frame std::string temporaries)
+    static const std::string kNoText;
+    bannerTitle_->setText(m.bannerLines.empty() ? kNoText : m.bannerLines.front());
+    bannerText_->setText(m.bannerLines.size() > 1 ? m.bannerLines[1] : kNoText);
+  }
   postView_->setVisible(m.postViewLines.size() >= 2);
   if (m.postViewLines.size() >= 2) {
     postViewTitle_->setText(m.postViewLines.front());
@@ -1287,8 +1319,12 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
     // Real stacks (P2b-1): block-backed stacks render as blocks, tools and
     // the Fragment render with their own item icons -- the Fragment in
     // slot 0 is finally visible in the HUD.
-    slot.setIcon(itemIconRef(st.itemId));
     slot.setSelected(i == m.selected);
+    // L8 opt 09: icon ref, display name and tooltip depend only on (itemId, count): build them when that changed.
+    HotbarShown& shown = hotbarShown_[size_t(i)];
+    if (hotbarShownValid_ && shown.itemId == st.itemId && shown.count == st.count) continue;
+    shown = {st.itemId, st.count};
+    slot.setIcon(itemIconRef(st.itemId));
     // 2026-11-08 (WS3): hotbar slots carry tooltip text like the palette
     // and carry slots always did; the facade's hover tooltip driver is
     // what finally displays it (plus palette and carry hovers).
@@ -1297,11 +1333,17 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
                                                : itemDisplayName(st.itemId);
     if (slot.tooltip() != tip) slot.setTooltip(tip);
   }
+  hotbarShownValid_ = true;
   {
     const ItemStack& sel = m.hotbar[size_t(std::clamp(m.selected, 0, kHotbarSlots - 1))];
-    std::string name = itemDisplayName(sel.itemId);
-    if (!sel.empty() && sel.count > 1) name += " x" + std::to_string(sel.count);
-    slotName_->setText(name);
+    const uint64_t nameKey = (uint64_t(sel.itemId) << 16) | sel.count;
+    if (!slotNameKeyValid_ || nameKey != slotNameKey_) {
+      slotNameKey_ = nameKey;
+      slotNameKeyValid_ = true;
+      std::string name = itemDisplayName(sel.itemId);
+      if (!sel.empty() && sel.count > 1) name += " x" + std::to_string(sel.count);
+      slotName_->setText(std::move(name));
+    }
   }
   if (lookName_) {
     lookName_->setText(m.lookName);
@@ -1310,16 +1352,28 @@ void cGameUi::update(const HudModel& m, ui::Vec2 viewport, float dt) {
   if (inventoryHover_) {
     const auto* over = dynamic_cast<const ui::cSlot*>(ui_.hover());
     const bool inInventory = over && ui_.topModal() == inventory_;
-    std::string hover = " ";
-    if (inInventory && over->data() >= kCarryData) {  // playtest 2026-10-16: carry grid slot
-      const size_t i = size_t(over->data() - kCarryData);
-      if (i < carry_.size() && !carry_[i].empty())
-        hover = itemDisplayName(carry_[i].itemId) + " x" + std::to_string(carry_[i].count);
-      else hover = "(empty)";
+    // L8 opt 09: the hover line is a pure function of what is under the pointer (and, for the carry grid,
+    // that stack's id / count): rebuild the text only when that key moves.
+    uint64_t hoverKey = 0;
+    if (inInventory && over->data() >= kCarryData) {
+      const size_t ci = size_t(over->data() - kCarryData);
+      hoverKey = ci < carry_.size() && !carry_[ci].empty() ? ((1ull << 62) | (uint64_t(carry_[ci].itemId) << 16) | carry_[ci].count) : (2ull << 62);
     } else if (inInventory) {
-      hover = blockDescription(BlockId(over->data()));
+      hoverKey = (3ull << 62) | uint64_t(uint32_t(over->data()));
     }
-    inventoryHover_->setText(hover);
+    if (hoverKey != hoverKey_) {
+      hoverKey_ = hoverKey;
+      std::string hover = " ";
+      if (inInventory && over->data() >= kCarryData) {  // playtest 2026-10-16: carry grid slot
+        const size_t i = size_t(over->data() - kCarryData);
+        if (i < carry_.size() && !carry_[i].empty())
+          hover = itemDisplayName(carry_[i].itemId) + " x" + std::to_string(carry_[i].count);
+        else hover = "(empty)";
+      } else if (inInventory) {
+        hover = blockDescription(BlockId(over->data()));
+      }
+      inventoryHover_->setText(std::move(hover));
+    }
   }
   const auto guiT1 = std::chrono::steady_clock::now();
   ui_.update(dt);
@@ -1397,7 +1451,7 @@ void cGameUi::paint(HudLayer& hud, const BlockMaterials& materials, const std::f
 
 void cGameUi::paintSplit(HudLayer& hud, litholattice::HudLayerSplit& split, const BlockMaterials& materials,
                          const std::function<const Image*(BlockId)>& icon,
-                         const std::function<const Image*(uint32_t)>& itemIcon) const {
+                         const std::function<const Image*(uint32_t)>& itemIcon, bool composeHud) const {
   // Same resolver translation as paint(), but through the facade's
   // split entry so the stream refs ride along (cure 1, 2026-11-10).
   const auto paintT0 = std::chrono::steady_clock::now();
@@ -1431,7 +1485,7 @@ void cGameUi::paintSplit(HudLayer& hud, litholattice::HudLayerSplit& split, cons
     if (std::from_chars(num.data(), num.data() + num.size(), id).ec != std::errc() || id <= 0 || id >= int(blockRegistry().size()))
       return nullptr;
     return icon(BlockId(id));
-  });
+  }, composeHud);
   guiTimes_.paintMs = guiMsBetween(paintT0, std::chrono::steady_clock::now());
   guiTimes_.paintRebuilt = ui_.paintRebuilt();
   guiTimes_.paintDraws = ui_.paintDrawCount();

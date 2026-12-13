@@ -404,14 +404,22 @@ void cTabView::paint(Painter& p) const {
 cLabel::cLabel(std::string text, std::string styleClass)
     : cWidget({}, std::move(styleClass)), text_(std::move(text)) {}
 
-cLabel& cLabel::setText(std::string t) {
+cLabel& cLabel::setText(const std::string& t) {
   // WS4 (perf diagnosis): cGameUi::update re-sets every HUD string every
   // frame; an unchanged string must cost nothing and must not move the
   // paint generation, or the change gate never engages.
   if (t == text_) return *this;
-  text_ = std::move(t);
+  text_ = t;  // assignment reuses the label's capacity
   touchPaint();
   if (uiRoot()) uiRoot()->noteTextBump();  // next-build-2 attribution: live text is the gate's main defeater
+  return *this;
+}
+
+cLabel& cLabel::setText(std::string&& t) {
+  if (t == text_) return *this;
+  text_ = std::move(t);
+  touchPaint();
+  if (uiRoot()) uiRoot()->noteTextBump();
   return *this;
 }
 
@@ -792,8 +800,9 @@ void cSlot::paint(Painter& p) const {
   if (bg.a > 0) p.fill(r, bg);
   const float bw = std::max(1.f, st.borderWidth) * scale_;
   if (selected_) {
-    // D9: a style may pin the selected outline's thickness (hotbar_slot: 3 px).
-    if (st.accent.a > 0) p.frame(r, st.accent, st.selectedWidth > 0 ? st.selectedWidth : bw + 1.f);
+    // D9: a style may pin the selected outline's thickness (hotbar_slot). L8 2026-12-13 (JD): 4 px at the
+    // base cell, scaled with the slot exactly like the unselected border (bw above).
+    if (st.accent.a > 0) p.frame(r, st.accent, st.selectedWidth > 0 ? st.selectedWidth * scale_ : bw + 1.f);
   } else if (st.border.a > 0) {
     p.frame(r, st.border, bw);
   }

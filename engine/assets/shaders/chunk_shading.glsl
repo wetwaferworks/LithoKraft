@@ -221,6 +221,23 @@ bool rd3Lit(int layer, vec2 uv, int key, int v) {
   bool x0 = rd3Key(mask(layer, uv - vec2(c, 0.0))) != key, x2 = rd3Key(mask(layer, uv + vec2(c, 0.0))) != key;
   return seg == 0 ? ((d == 1 && x2) || (d == 4 && (x0 || x2))) : x2;
 }
+// 2026-12-13 L8 (JD, CloudAtlas three-digit readouts v2 art): mask alpha cap codes on the segment a / d cells of each
+// digit slot: 254 = lit for digits 1 and 4 (x2 y0), 253 = 4 only (x0 y0), 252 = 1, 4 and 7 (x2 y6: the 7 stem reaches the
+// bottom row). Alpha 255 keeps rd3Lit's neighbour rule (CTAD-14 v2, Countor and wire masks decode as before). Memor ring:
+// R = 240 (index 15) with G = coverage, lit when the value is above 0. Texels with G < 0.5 (the G = 1 corner marks) never
+// draw. Textures are RGBA8 and fetched at level 0 (mask), so the alpha codes arrive exact. CPU mirror: readout_decode.h.
+bool rd3IsCode(vec4 m) { int a = int(floor(m.a * 255.0 + 0.5)); return a >= 252 && a <= 254; }
+bool rd3CodeLit(vec4 m, int key, int v) {
+  const int SEGC[10] = int[10](0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F);
+  int a = int(floor(m.a * 255.0 + 0.5));
+  int pos = key > 14 ? 0 : (key >= 8 ? 2 : 1);
+  int seg = key > 14 ? key - 15 : (key >= 8 ? key - 8 : key - 1);
+  int d = pos == 0 ? (v / 100) % 10 : (pos == 1 ? (v / 10) % 10 : v % 10);
+  if (((SEGC[d] >> seg) & 1) != 0) return true;
+  if (seg != 0 && seg != 3) return false;
+  return a == 254 ? (d == 1 || d == 4) : (a == 253 ? d == 4 : (a == 252 && (d == 1 || d == 4 || d == 7)));
+}
+bool rd3Ring(vec4 m) { return m.g >= 0.5 && int(floor(m.r * 255.0 / 16.0 + 0.5)) == 15 && m.b * 255.0 < 8.0; }
 // 2026-12-04 (JD: "Wire ... only shows a sixty-four readout when it should be showing two fifty-five"; CloudAtlas wire v3):
 // the Trace centre readout. 0 = not on the plate, 1 = plate (RING_BACK), 2 = unlit segment (RING_UNLIT ghost), 3 = lit.
 // The mask's alpha is the chamfered plate plus the N / S studs; sampled in the UNROTATED tile UV so the number stays
@@ -498,8 +515,12 @@ void main() {
     // Value = the full byte (vVal & 255); the lit flag rides in vVal bit 8 (vertex mode bit 6) and, like every readout, does
     // not change the colour. Leading zeros are lit (007, 064, 255). CPU mirror: readout_decode.h readout3TexelLit.
     // 2026-12-04 L5: full-height 1 and 4 (caps, rd3Lit), as CloudAtlas's QA decodes them.
+    // 2026-12-13 L8: alpha cap codes (rd3CodeLit) on the v3 masks, the Memor ring (rd3Ring, lit above 0); alpha 255 = rd3Lit.
+    vec4 m3 = mask(vLayer, uvW);
     int k3 = rd3Key(mask(vLayer, uvW));
-    if (k3 == 0 || !rd3Lit(vLayer, uvW, k3, vVal & 255)) discard;
+    bool on3 = rd3Ring(m3) ? (vVal & 255) > 0
+                           : (k3 != 0 && (rd3IsCode(m3) ? rd3CodeLit(m3, k3, vVal & 255) : rd3Lit(vLayer, uvW, k3, vVal & 255)));
+    if (!on3) discard;
     base = READOUT_PURPLE;
     emissive = READOUT_EMISSIVE;
     readoutPx = true;

@@ -243,7 +243,10 @@ class cLabel : public cWidget {
  public:
   explicit cLabel(std::string text = {}, std::string styleClass = "label");
   const std::string& text() const { return text_; }
-  cLabel& setText(std::string t);
+  // L8 opt 08: by-reference overloads compare BEFORE copying, so an unchanged string (the per-frame HUD
+  // refresh re-sets every line) allocates nothing; the rvalue overload moves a changed one in.
+  cLabel& setText(const std::string& t);
+  cLabel& setText(std::string&& t);
   cLabel& setColor(Color c) {
     if (hasColor_ && color_.r == c.r && color_.g == c.g && color_.b == c.b && color_.a == c.a) return *this;
     color_ = c;
@@ -427,6 +430,7 @@ class cSlot : public cWidget {
   }
   bool selected() const { return selected_; }
   cSlot& setScale(float k) { scale_ = k; return *this; }
+  float scale() const { return scale_; }  // L8 2026-12-13: frame scale (selftests check the scaled outline)
   /// 2026-12-03 (JD: items must be identifiable at a glance): the ONE constant for how large the item icon
   /// draws inside its slot, as a multiple of the old icon box (slot minus a 3 px x scale margin). 1.0 = the
   /// old size. The icon box is capped at the slot interior minus (border + 1.5 px), so it can never clip or touch

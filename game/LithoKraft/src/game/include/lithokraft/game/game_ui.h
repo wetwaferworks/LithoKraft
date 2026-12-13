@@ -189,6 +189,9 @@ class cGameUi {
   static constexpr float kInvSectionGapUnits = 4.f;  // was 6
   static constexpr float kInvMainGapUnits = 2.f;     // was 4
   static constexpr float kInvHotbarGapUnits = 2.f;   // was 3
+  /// L8 2026-12-13 (JD): creative-inventory hand slots (one row above the hotbar), in base units (x k).
+  /// ~ the 16-column hotbar cell (30 x 18/16), so hands read as the same size as the hotbar slots.
+  static constexpr float kInvHandSlotUnits = 34.f;
   /// 2026-10-25 (JD: "scale up the UI of the hotbar by twenty-five percent"): the ONE constant for
   /// the HUD hotbar (slots, icons, selection frame, key captions, gaps and the labels above it).
   /// update() caps it so the 16-slot row always fits the window width (see hotbarScaleFor).
@@ -272,7 +275,7 @@ class cGameUi {
   /// generations hold.
   void paintSplit(HudLayer& hud, litholattice::HudLayerSplit& split, const BlockMaterials& materials,
                   const std::function<const Image*(BlockId)>& icon = {},
-                  const std::function<const Image*(uint32_t)>& itemIcon = {}) const;
+                  const std::function<const Image*(uint32_t)>& itemIcon = {}, bool composeHud = true) const;  // L8 opt 05: false = streams only, `hud` left untouched
 
   // ---- 2026-11-09 next-build-2: GUI phase profile (GUI diagnosis Section 6).
   // Per-phase times of the most recent update()/paint() calls, in ms, plus
@@ -299,6 +302,17 @@ class cGameUi {
   float scale_ = 0;  // HUD scale the widgets were built for (0 = not built)
   ui::cWidget* hud_ = nullptr;
   float hotbarScale_ = 0;  ///< hotbarIconScale() capped to the window (hotbarScaleFor); filled in update()
+  // L8 opt 09: what the per-frame refresh last pushed into the widgets, so unchanged state costs a compare, not
+  // string building (item name / tooltip / icon ref per hotbar slot, held-item name, hover line, vitals text).
+  struct HotbarShown { uint32_t itemId = 0; uint16_t count = 0; };
+  std::array<HotbarShown, kHotbarSlots> hotbarShown_{};
+  bool hotbarShownValid_ = false;   ///< reset by rebuildHud (new slot widgets)
+  uint64_t slotNameKey_ = 0;
+  bool slotNameKeyValid_ = false;   ///< reset by rebuildHud (new slotName_ label)
+  uint64_t hoverKey_ = ~0ull;       ///< reset by openInventory (new inventoryHover_ label)
+  int vitalsShown_[5] = {};
+  bool vitalsShownValid_ = false;   ///< reset by openInventory (new agent bars)
+  std::string textScratch_[2];  ///< L8 opt 08: reused per-frame join buffers (debug / controls text), capacity kept
   int hotbarFirst_ = 0;  ///< first visible slot in the "nine" hotbar layout
   ui::cPanel* debugPanel_ = nullptr;
   ui::cLabel* debugText_ = nullptr;

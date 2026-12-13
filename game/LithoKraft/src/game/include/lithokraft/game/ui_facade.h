@@ -511,9 +511,13 @@ class cUiRoot {
   /// into lithogui draw commands whose image quads carry texture ids.
   /// `images` resolves a texture id to a colour swatch, `icons` to a
   /// pixel-art icon image (the cGameUi::paint seams, unchanged).
+  /// L8 opt 05 (2026-12-13): composeHud = false skips filling `hud` (a full copy of both
+  /// cached layers); the stream refs and counters are unaffected. For callers that hand the
+  /// backend the split streams and never read `hud` (game.cpp: every backend returns before
+  /// FrameParams::hud when hudStatic.layer is set).
   void paint(litholattice::HudLayer& hud,
              std::function<std::optional<Color>(int textureId)> images,
-             std::function<const litholattice::Image*(int textureId)> icons) const;
+             std::function<const litholattice::Image*(int textureId)> icons, bool composeHud = true) const;
   /// Split delivery (GUI draw-cost program, cure 1, 2026-11-10): fills
   /// `hud` exactly as paint() does AND reports the two stream refs
   /// (static main layer + dynamic readout layer, each with the
@@ -523,7 +527,7 @@ class cUiRoot {
   /// rebuilt only when a generation advances), freed with the root.
   void paintSplit(litholattice::HudLayer& hud, litholattice::HudLayerSplit& split,
                   std::function<std::optional<Color>(int textureId)> images,
-                  std::function<const litholattice::Image*(int textureId)> icons) const;
+                  std::function<const litholattice::Image*(int textureId)> icons, bool composeHud = true) const;
   /// Advances UI time (frame animation phase; kept for the old call sites).
   void update(float dt);
   float time() const { return time_; }
@@ -686,7 +690,12 @@ class cUiRoot {
   mutable size_t paintTextCount_ = 0;
   mutable size_t paintDrawOnlyCount_ = 0;
   mutable size_t paintIconCount_ = 0;
+  mutable size_t mainIconDraws_ = 0;  // L8 opt 05: icon draws in paintCache_, counted once per rebuild
+  mutable size_t dynIconDraws_ = 0;   // same for dynCache_
   mutable std::unique_ptr<litholattice::HudLayer> paintCache_;
+  // L8 opt 06: spare layers a rebuild renders into, then swaps with the cache (content swap: the cache
+  // object, and so the split stream refs, stay put). Replaces the full prev-layer copy per rebuild.
+  mutable std::unique_ptr<litholattice::HudLayer> paintSpare_, dynSpare_;
   // Dynamic readout layer cache (JD paint ruling, 2026-11-09): the
   // dynamic subtrees' own expanded layer and its own key. dynGen_ is
   // advanced by update() (non-const) once per frame while any dynamic
@@ -757,6 +766,9 @@ const Theme& builtinTheme();
 /// ("block:12", "item:3"). Ids are assigned in first-use order and stay
 /// stable for the process; cGameUi::paint resolves them back per id.
 int iconTextureId(const std::string& name);
+/// L8 opt 07: same registry, no temporary std::string and an O(1) hash lookup (was a linear scan of every
+/// registered name per icon draw). iconTextureId(name) forwards here.
+int iconTextureIdView(std::string_view name);
 const std::string& iconTextureName(int textureId);
 
 /// Icon tint a cSlot shows with (carried beside the quad because DrawList

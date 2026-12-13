@@ -49,6 +49,7 @@
 #include "litholattice/world/light_engine.h"      // P3-2 B-L5 test
 #include "litholattice/procgen/shrubs.h"          // spawn garden sprite pins (2026-10-13)
 #include "litholattice/render/block_materials.h"
+#include "litholattice/render/texture_dilate.h"  // 2026-12-13 L8: dilateSkipLayer (v3 readout masks)
 #include "litholattice/render/cpu_texture_array.h"  // Cortana 2026-10-16: BUG-0003 test
 #include "litholattice/render/software_renderer.h"  // 2026-11-16 trace_bake_cpu
 #include "litholattice/core/math.h"
@@ -1904,13 +1905,13 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
     auto face = [&](BlockId b, FaceSlot f, bool active) { return tex.texture(TextureId{mats->face(b, f, active).layer}).name; };
     check(ok && tex.textures().size() > 80 && tex.missingNames().empty() && rm.models().size() >= 24,
           "pack_64 resources.json: every texture loads into the registry, 24+ block models");
-    {  // D9 fix 2 (JD): the shipped theme's hotbar outline is the deeper violet #8A2EFF, 3 px; generic slots stay white.
+    {  // D9 fix 2 (JD): the shipped theme's hotbar outline; L8 2026-12-13 (JD): brighter #B266FF, 4 px; generic slots stay white.
       const ui::Color hc = rm.theme().style("hotbar_slot").accent, sc = rm.theme().style("slot").accent;
       auto nearC = [](float a, float b) { return std::fabs(a - b) < 0.5f / 255.f; };
-      check(rm.theme().hasStyle("hotbar_slot") && nearC(hc.r, 138.f / 255.f) && nearC(hc.g, 46.f / 255.f) && nearC(hc.b, 1.f) && nearC(hc.a, 1.f),
-            "hotbar (D9): the loaded ui/theme.json hotbar outline is #8A2EFF, opaque");
-      check(std::fabs(rm.theme().style("hotbar_slot").selectedWidth - 3.f) < 1e-4f && rm.theme().style("slot").selectedWidth == 0.f,
-            "hotbar (D9): the loaded ui/theme.json hotbar selected outline is 3 px (selected_width); generic slots keep the legacy width");
+      check(rm.theme().hasStyle("hotbar_slot") && nearC(hc.r, 178.f / 255.f) && nearC(hc.g, 102.f / 255.f) && nearC(hc.b, 1.f) && nearC(hc.a, 1.f),
+            "hotbar (L8): the loaded ui/theme.json hotbar outline is #B266FF, opaque");
+      check(std::fabs(rm.theme().style("hotbar_slot").selectedWidth - 4.f) < 1e-4f && rm.theme().style("slot").selectedWidth == 0.f,
+            "hotbar (L8): the loaded ui/theme.json hotbar selected outline is 4 px (selected_width); generic slots keep the legacy width");
       check(nearC(sc.r, 1.f) && nearC(sc.g, 1.f) && nearC(sc.b, 1.f), "hotbar (C9): the generic slot outline in ui/theme.json stays white");
     }
     {  // fix 3c (JD t2288u): stacked vias draw the model's connected side variants (tinted)
@@ -2216,7 +2217,8 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         in.st[meshPadIndex(6 + 1, 1 + 1, 5 + 1)] = makeState(c.value, 0, 0, c.lit);
         if constexpr (kSignalU8) { in.sig.assign(size_t(kMeshPadVolume), uint8_t(0)); in.sig[size_t(meshPadIndex(6 + 1, 1 + 1, 5 + 1))] = c.plane; }
         const ChunkMesh m = meshSubChunk(in, MeshContext{blockRegistry(), *mats, &blockAppearance()});
-        const FaceMaterial* mk = mats->named(std::string(c.tex) + "_v2_readout3_mask");
+        const Readout3OriginL8* l8o = readout3L8Of(c.tex);  // 2026-12-13 L8: the eight components bind the v3 mask at the NOTES origins
+        const FaceMaterial* mk = mats->named(std::string(c.tex) + (l8o ? kReadout3MaskSuffixL8 : "_v2_readout3_mask"));
         int n = 0, mnX = 1 << 30, mxX = -1, mnZ = 1 << 30, mxZ = -1, y0 = -1;
         bool fields = mk != nullptr;
         for (const PackedVertex& v : m.verts) {
@@ -2228,7 +2230,11 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         const R3* r = nullptr;
         for (const R3& q : kR3) if (std::string(q.tex) == c.tex) r = &q;
         int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
-        if (r) v2ReadoutFootprint(r->ox, r->oy, x0, x1, z0, z1, kReadout3W, kReadout3H);
+        if (r) {
+          int bx = l8o ? l8o->ox : r->ox, by = l8o ? l8o->oy : r->oy, bw = kReadout3W, bh = kReadout3H;
+          if (l8o) readout3QuadBox(c.tex, bx, by, bw, bh);  // Memor: the box plus its ring band
+          v2ReadoutFootprint(bx, by, x0, x1, z0, z1, bw, bh);
+        }
         const int w = mxX - mnX, d = mxZ - mnZ;
         const bool foot = r && ((w == x1 - x0 && d == z1 - z0) || (w == z1 - z0 && d == x1 - x0)) && mnX >= 6 * 16 && mxX <= 7 * 16 &&
                           mnZ >= 5 * 16 && mxZ <= 6 * 16 && y0 > 16 && y0 <= 32;
@@ -2497,6 +2503,185 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
                     has(vkf, "int uWireRd0; int uWireRd1;") && has(bmc, "m.named(\"debug_trace_digits_mask\")"),
                 "WIRE SHADERS: GL + Vulkan MODE_WIRE draw the v3 centre readout (plate, ghost, ramp digits; upright, un-mirrored when hanging) "
                 "from uWireRd0 / uWireRd1 in 8-bit mode only; the digit tile binds by its pack name");
+        }
+      }
+      // 2026-12-13 L8 (JD, CloudAtlas three-digit readouts v2 art; Mr Data): the eight components' new masks
+      // <tex>_v3_readout_mask_v2 at 128 / 64 / 32 px (integration plan, section 5):
+      //   R1..R5 000 / 007 / 111 / 128 / 255 read back per component and size; R6 every 7 lights its slot's bottom-right cell
+      //   (A = 252); R7 044 / 144: each 4 at full height (A = 253 and 254); R8 all 256 values decode (24 masks); R9 Memor's
+      //   28 ring squares (R = 240) dark at 000, lit at 001 / 128 / 255, none on the other masks; R10 every segment inside
+      //   the 44 x 28 box at the NOTES origin, three cells of each alpha code, G = 1 texels never draw, the mesher / Dialor
+      //   look use the same origins; R11 Dialor / Breakor model tops flat under the box (CloudAtlas's models); R12 Repeator
+      //   unchanged (no L8 mask, two-digit); R13 Countor keeps its CTAD-14 v2 mask; R14 pack_16 has no L8 mask (two-digit
+      //   kept); R15 lit colour #A970FF, steady (no blink term); R16 = every other check in this suite (L7 tests intact).
+      {
+        static const char* const kL8Sha128[8] = {
+            "be77457c73a567d98740c1a7e69730a213e3cb5b632ae05fa614ff16acf07904",   // dialor
+            "1182032298750f213737f345a9ce1be37c1b2c6c402f374cc7302bb80c8ed485",   // breakor
+            "db8dc67eb2bc4ecbebed60006aafa473373a17d52a2ad885bc185d8c181db5c4",   // fusor_sum
+            "aaf92b49dc9bb1b080945e0d114a148d2849dbd13ce06ac800f6e97afec87b97",   // memor
+            "edcea40fc3206d38a97c2eefb85c7b3ad64aa80df26346541e3b0aeb2287b5dd",   // thresholdor
+            "7169fad84eaa25dce847cea294d671070cf1921b01c4cddd6afe7d6582693d24",   // randor
+            "db8dc67eb2bc4ecbebed60006aafa473373a17d52a2ad885bc185d8c181db5c4",   // fast_latch (= fusor_sum, same origin)
+            "edcea40fc3206d38a97c2eefb85c7b3ad64aa80df26346541e3b0aeb2287b5dd"};  // catchor (= thresholdor, same origin)
+        auto l8Rel = [](const char* t) { return "textures/blocks/" + std::string(t) + "/" + t + kReadout3MaskSuffixL8 + ".png"; };
+        bool shaL8 = !packsRoot.empty();
+        for (int i = 0; i < 8; ++i) {
+          const std::string got = hexSha(slurpBin(packsRoot / "pack_128" / l8Rel(kReadout3L8[i].tex)));
+          if (got != kL8Sha128[i]) { shaL8 = false; std::printf("  L8 readout sha: %s %s\n", kReadout3L8[i].tex, got.c_str()); }
+        }
+        check(shaL8, "L8 READOUT ART: the eight v3 readout masks (128 px) match CloudAtlas's v2 files (SHA-256)");
+        // The v2 glyphs: CloudAtlas's 3 x 7 cells with the 1 / 4 caps, and the 7's stem down to the bottom row (cell 2,6).
+        auto glyphL8 = [&](int d) { return glyphOf(d) | (d == 7 ? (1u << 20) : 0u); };
+        auto backL8 = [&](const std::function<bool(int, int)>& litAt, int ox, int oy, int cpx) {
+          int out = 0;
+          for (int slot = 0; slot < 3; ++slot) {
+            uint32_t g = 0;
+            for (int cy = 0; cy < 7; ++cy)
+              for (int cx = 0; cx < 3; ++cx)
+                if (litAt(ox + (slot * 4 + cx) * cpx + cpx / 2, oy + cy * cpx + cpx / 2)) g |= 1u << (cy * 3 + cx);
+            int dg = -1, hits = 0;
+            for (int k = 0; k < 10; ++k) if (glyphL8(k) == g) { dg = k; ++hits; }
+            if (hits != 1) return -1;
+            out = out * 10 + dg;
+          }
+          return out;
+        };
+        static const int kRowV[5] = {0, 7, 111, 128, 255};
+        int rowPass[5] = {0, 0, 0, 0, 0}, stems = 0, stemsLit = 0, fours = 0, all256 = 0, ringOk = 0, insideOk = 0, codeOk = 0, loaded = 0;
+        for (const Readout3OriginL8& o : kReadout3L8)
+          for (int sz : {128, 64, 32}) {
+            std::string err;
+            const auto im = litholattice::Image::load((packsRoot / ("pack_" + std::to_string(sz)) / l8Rel(o.tex)).string(), &err);
+            if (!im || im->width() != sz || im->height() != sz) { std::printf("  L8 readout %s %d: load failed %s\n", o.tex, sz, err.c_str()); continue; }
+            ++loaded;
+            const int cpx = std::max(1, sz / 32), ox = o.ox * sz / 128, oy = o.oy * sz / 128, cellPx = cpx * cpx;
+            static const uint8_t kNone[4] = {0, 0, 0, 0};
+            auto px = [&](int x, int y) -> const uint8_t* { return (x < 0 || y < 0 || x >= sz || y >= sz) ? kNone : im->pixel(x, y); };
+            auto keyAt = [&](int x, int y) { const uint8_t* p = px(x, y); return readout3Key(p[0], p[1], p[2]); };
+            auto litAt = [&](int x, int y, int v) { const uint8_t* p = px(x, y); return readout3TexelLitA(p[0], p[1], p[2], p[3], v, keyAt(x - cpx, y), keyAt(x + cpx, y)); };
+            // R10: segments inside the box at the origin, three cells per alpha code, G = 1 texels never draw.
+            bool inside = true;
+            int nCode[3] = {0, 0, 0}, ringPx = 0;
+            for (int y = 0; y < sz; ++y)
+              for (int x = 0; x < sz; ++x) {
+                const uint8_t* p = im->pixel(x, y);
+                if (readout3Ring(p[0], p[1], p[2])) { ++ringPx; continue; }
+                if (p[1] < 128) { inside = inside && !litAt(x, y, 1) && !litAt(x, y, 255); continue; }
+                if (readout3Key(p[0], p[1], p[2]) == 0) continue;
+                const int a0 = x * 128 / sz, a1 = (x + 1) * 128 / sz, b0 = y * 128 / sz, b1 = (y + 1) * 128 / sz;
+                inside = inside && a0 >= o.ox && a1 <= o.ox + kReadout3W && b0 >= o.oy && b1 <= o.oy + kReadout3H;
+                if (readout3IsCode(p[3])) ++nCode[254 - p[3]];
+              }
+            const bool codes = nCode[0] == 3 * cellPx && nCode[1] == 3 * cellPx && nCode[2] == 3 * cellPx;
+            insideOk += inside ? 1 : 0;
+            codeOk += codes ? 1 : 0;
+            if (!(inside && codes)) std::printf("  L8 readout %s %d: inside %d codes 254/253/252 = %d/%d/%d px\n", o.tex, sz, int(inside), nCode[0], nCode[1], nCode[2]);
+            // R1..R5 and R8.
+            bool every = true;
+            for (int v = 0; v <= 255; ++v) {
+              const int back = backL8([&](int x, int y) { return litAt(x, y, v); }, ox, oy, cpx);
+              if (back != v && every) { std::printf("  L8 readout %s %d: value %03d reads back %d\n", o.tex, sz, v, back); every = false; }
+              for (int r = 0; r < 5; ++r) if (kRowV[r] == v && back == v) ++rowPass[r];
+            }
+            all256 += every ? 1 : 0;
+            // R6: every slot showing a 7 lights its bottom-right cell (2,6).
+            for (int v = 0; v <= 255; ++v)
+              for (int slot = 0; slot < 3; ++slot) {
+                const int d = slot == 0 ? v / 100 : slot == 1 ? (v / 10) % 10 : v % 10;
+                if (d != 7) continue;
+                ++stems;
+                stemsLit += litAt(ox + (slot * 4 + 2) * cpx + cpx / 2, oy + 6 * cpx + cpx / 2, v) ? 1 : 0;
+              }
+            // R7: 044 and 144: each 4 lights (0,0), (2,0) and (2,6), not (1,0).
+            for (int v : {44, 144}) {
+              bool ok4 = true;
+              for (int slot = 1; slot < 3; ++slot) {
+                const int cx = ox + slot * 4 * cpx + cpx / 2, cy = oy + cpx / 2;
+                ok4 = ok4 && litAt(cx, cy, v) && litAt(cx + 2 * cpx, cy, v) && !litAt(cx + cpx, cy, v) && litAt(cx + 2 * cpx, cy + 6 * cpx, v);
+              }
+              fours += ok4 ? 1 : 0;
+            }
+            // R9: Memor's 28 ring squares; no ring texels on the other seven.
+            if (std::strcmp(o.tex, "memor") == 0) {
+              bool ring = ringPx == 28 * cellPx;
+              for (int y = 0; y < sz && ring; ++y)
+                for (int x = 0; x < sz && ring; ++x) {
+                  const uint8_t* p = im->pixel(x, y);
+                  if (readout3Ring(p[0], p[1], p[2])) ring = !litAt(x, y, 0) && litAt(x, y, 1) && litAt(x, y, 128) && litAt(x, y, 255);
+                }
+              if (!ring) std::printf("  L8 memor ring %d: %d px (want %d)\n", sz, ringPx, 28 * cellPx);
+              ringOk += ring ? 1 : 0;
+            } else {
+              ringOk += ringPx == 0 ? 1 : 0;
+            }
+          }
+        std::printf("  L8 readout: %d masks loaded, rows %d/%d/%d/%d/%d, 7 stems %d/%d, fours %d, all-256 %d, ring %d, inside %d, codes %d\n",
+                    loaded, rowPass[0], rowPass[1], rowPass[2], rowPass[3], rowPass[4], stemsLit, stems, fours, all256, ringOk, insideOk, codeOk);
+        for (int r = 0; r < 5; ++r) {
+          char msg[200];
+          std::snprintf(msg, sizeof msg, "L8 READOUT R%d: %03d reads back on all 8 components at 128 / 64 / 32 px (v2 glyphs, leading zeros lit)", r + 1, kRowV[r]);
+          check(loaded == 24 && rowPass[r] == 24, msg);
+        }
+        check(loaded == 24 && stems == 24 * 45 && stemsLit == stems, "L8 READOUT R6: every 7 (1,080 slots) lights its bottom-right cell (alpha 252), the stem reaches the bottom row");
+        check(loaded == 24 && fours == 24 * 2, "L8 READOUT R7: 044 and 144 draw each 4 at full height (alpha 253 top-left, 254 top-right, 252 bottom-right)");
+        check(loaded == 24 && all256 == 24, "L8 READOUT R8: all 256 values decode on all 8 components at 128 / 64 / 32 px (18,432 slots)");
+        check(loaded == 24 && ringOk == 24, "L8 READOUT R9: Memor's 28 ring squares (R = 240) are dark at 000 and lit above 0; the other masks carry no ring");
+        // R10: origins (mask geometry, Dialor look; the mesher footprint is checked in READOUT3 MESH above).
+        const DialorTopLook dlL8 = dialorTopLook(makeState(10, 0, 0, false));
+        const Readout3OriginL8* dO = readout3L8Of("dialor");
+        check(loaded == 24 && insideOk == 24 && codeOk == 24 && dO && dlL8.readoutX == dO->ox && dlL8.readoutY == dO->oy,
+              "L8 READOUT R10: every segment sits inside the 44 x 28 box at CloudAtlas's origin, three cells per alpha code, G = 1 marks never draw");
+        // R11: Dialor / Breakor model top under the box (fails until CloudAtlas's wider models are in).
+        bool fit = true;
+        for (const char* mName : {"dialor_v01", "dialor_v32", "dialor_v64", "breakor_closed", "breakor_tripped"}) {
+          const Readout3OriginL8* o = readout3L8Of(mName[0] == 'd' ? "dialor" : "breakor");
+          int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+          v2ReadoutFootprint(o->ox, o->oy, x0, x1, z0, z1, kReadout3W, kReadout3H);
+          const auto* mesh = cComponentModels::instance().find(mName);
+          bool flat = mesh != nullptr;
+          int t0 = -2;
+          for (int x = x0; x < x1 && flat; ++x)
+            for (int z = z0; z < z1 && flat; ++z) {
+              const int tt = cComponentModels::topAt(*mesh, x, z);
+              if (t0 == -2) t0 = tt;
+              flat = tt >= 0 && tt < 16 && tt == t0;
+            }
+          if (!flat) std::printf("  L8 model fit: %s top missing or not flat under the readout box\n", mName);
+          fit = fit && flat;
+        }
+        check(fit, "L8 READOUT R11: the Dialor (3 stills) and Breakor (2 states) model tops lie flat under the readout box (wider models)");
+        // R12..R14: what stays as it was.
+        const std::string rj16 = slurpBin(packsRoot / "pack_16" / "resources.json"), rj128 = slurpBin(packsRoot / "pack_128" / "resources.json");
+        bool bindL8 = true;
+        for (int sz : {128, 64, 32}) {
+          const std::string rj = slurpBin(packsRoot / ("pack_" + std::to_string(sz)) / "resources.json");
+          for (const Readout3OriginL8& o : kReadout3L8) {
+            const std::string key = "\"" + std::string(o.tex) + kReadout3MaskSuffixL8 + "\": \"" + l8Rel(o.tex) + "\"";
+            if (rj.find(key) == std::string::npos) { bindL8 = false; std::printf("  L8 binding missing in pack_%d: %s\n", sz, key.c_str()); }
+          }
+        }
+        for (const Readout3OriginL8& o : kReadout3L8) bindL8 = bindL8 && mats->named(std::string(o.tex) + kReadout3MaskSuffixL8) != nullptr;
+        check(bindL8, "L8 READOUT BINDINGS: pack_128 / 64 / 32 bind the eight <tex>_v3_readout_mask_v2 masks and they load");
+        check(!readout3L8Of("repeator") && !readout3L8Of("repeater") && rj128.find("repeator_v3_readout_mask_v2") == std::string::npos,
+              "L8 READOUT R12: the Repeator keeps its two-digit readout (no L8 mask, not in the L8 table)");
+        check(!readout3L8Of("countor") && rj128.find("\"countor_v2_readout3_mask\": \"textures/blocks/countor/countor_v2_readout3_mask.png\"") != std::string::npos,
+              "L8 READOUT R13: Countor keeps its CTAD-14 v2 three-digit mask (Trace wire readout checks below unchanged)");
+        check(!rj16.empty() && rj16.find(kReadout3MaskSuffixL8) == std::string::npos,
+              "L8 READOUT R14: pack_16 has no L8 mask, so its readouts stay two-digit");
+        {
+          const fs::path eng = packsRoot.parent_path().parent_path().parent_path().parent_path() / "engine";
+          const std::string sh = slurpBin(eng / "assets/shaders/chunk_shading.glsl"), sw = slurpBin(eng / "src/render/software_renderer.cpp");
+          const size_t a = sh.find("} else if (vMode == MODE_READOUT3)"), b = a == std::string::npos ? a : sh.find("#ifdef LITHO_VK_FX", a);
+          const std::string br = a == std::string::npos || b == std::string::npos ? std::string() : sh.substr(a, b - a);
+          auto has = [](const std::string& t, const char* k) { return t.find(k) != std::string::npos; };
+          check(has(br, "rd3IsCode(m3) ? rd3CodeLit(m3, k3, vVal & 255)") && has(br, "rd3Ring(m3) ? (vVal & 255) > 0") &&
+                    has(sh, "return a == 254 ? (d == 1 || d == 4) : (a == 253 ? d == 4 : (a == 252 && (d == 1 || d == 4 || d == 7)));") &&
+                    has(sw, "if (key > 0 && readout3IsCode(a)) return readout3CodeLit(key, a, int(tlQuadValue));") &&
+                    has(sw, "if (readout3Ring(r, g, b)) return int(tlQuadValue) > 0;") && dilateSkipLayer("memor_v3_readout_mask_v2"),
+                "L8 READOUT SHADERS: GLSL (GL + Vulkan) and software decode alpha 254 / 253 / 252 and the Memor ring alike; v3 masks are never bled");
+          check(has(br, "base = READOUT_PURPLE;") && has(br, "emissive = READOUT_EMISSIVE;") && !has(br, "uTime") && has(sw, "kReadoutPurple = 0xA970FFu"),
+                "L8 READOUT R15: lit readout segments and ring squares are #A970FF, steady (no time term)");
         }
       }
       // (f) the shader / vertex-drop / software mirrors.

@@ -9,6 +9,7 @@
 // cHudUiRenderer, which is exactly how the new engine consumes Litho GUI.
 #include "lithokraft/game/ui_facade.h"
 #include <cmath>
+#include <unordered_map>
 #include "lithokraft/game/ui_widgets.h"  // DialogHost::finishDialogLayout (2026-11-07)
 #include "litholattice/render/hud_ui_renderer.h"
 
@@ -36,7 +37,7 @@ class SinkRenderer final : public IUiRenderer {
   void drawImage(const Rect& r, std::string_view image, Color tint) override {
     PaintSink& sink = paintSink();
     if (!sink.dl) return;
-    const int id = iconTextureId(std::string(image));
+    const int id = iconTextureIdView(image);  // L8 opt 07: no std::string temporary, hash lookup
     noteIconTint(id, tint);
     sink.dl->imageQuad(toGui(r), id, toGui(tint));  // full tint: RGB reaches the HUD icon path (Phase B)
   }
@@ -102,19 +103,32 @@ std::vector<std::string>& iconNames() {
   static std::vector<std::string> names{""};  // id 0 = none
   return names;
 }
+/// L8 opt 07: name -> id index over iconNames() (transparent hashing: string_view probes allocate nothing).
+struct IconNameHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+std::unordered_map<std::string, int, IconNameHash, std::equal_to<>>& iconIds() {
+  static std::unordered_map<std::string, int, IconNameHash, std::equal_to<>> ids;
+  return ids;
+}
 std::map<int, Color>& iconTints() {
   static std::map<int, Color> tints;
   return tints;
 }
 }  // namespace
 
-int iconTextureId(const std::string& name) {
+int iconTextureId(const std::string& name) { return iconTextureIdView(name); }
+
+int iconTextureIdView(std::string_view name) {
   if (name.empty()) return -1;
+  auto& ids = iconIds();
+  if (const auto it = ids.find(name); it != ids.end()) return it->second;
   auto& names = iconNames();
-  for (size_t i = 1; i < names.size(); ++i)
-    if (names[i] == name) return int(i);
-  names.push_back(name);
-  return int(names.size() - 1);
+  names.emplace_back(name);
+  const int id = int(names.size() - 1);
+  ids.emplace(names.back(), id);
+  return id;
 }
 
 const std::string& iconTextureName(int textureId) {
@@ -595,6 +609,10 @@ void cUiRoot::update(float dt) {
 namespace {
 /// Hover dwell before a tooltip opens (seconds of UI time).
 constexpr float kTooltipDelay = 0.45f;
+/// L8 2026-12-13 (JD): tooltip text size over the body text, and the gap from the pointer hot spot
+/// to the tip's top edge (clears a standard 16-20 px arrow cursor).
+constexpr float kTooltipTextScale = 1.25f;
+constexpr float kTooltipCursorGap = 22.0f;
 }  // namespace
 
 void cUiRoot::hideTooltip() {
@@ -649,6 +667,18 @@ void cUiRoot::updateTooltip(float dt) {
   if (tipTimer_ >= kTooltipDelay && !(tooltip_ && tooltip_->isOpen())) {
     if (!tooltip_) tooltip_ = std::make_unique<lithogui::Tooltip>("facade-tooltip", tipText_);
     tooltip_->setText(tipText_);
+    // L8 2026-12-13 (JD idea, Seven): easier to read: bold (weight 700), 1.25x the body size, the
+    // theme's "tooltip" text colour on its opaque background, roomier padding; centred under the cursor.
+    {
+      const Style& ts = theme().style("tooltip");
+      lithogui::TextStyle tx = gui_.context().style().bodyText;
+      tx.size = tx.size * kTooltipTextScale;
+      tx.weight = 700;
+      if (ts.text.a > 0) tx.color = toGui(ts.text);
+      tooltip_->setTextStyle(tx);
+      tooltip_->padding = lithogui::Edges(12.0f, 7.0f);
+      if (ts.background.a > 0) tooltip_->setBackgroundOverride(toGui(ts.background));
+    }
     // 2026-11-09 (JD note, next-build-2): render at the POLLED position.
     // The anchor is the target the context's hover POLL resolved for the
     // pointer event as dispatched (hover_ is set from the dispatch's own
@@ -658,7 +688,13 @@ void cUiRoot::updateTooltip(float dt) {
     // requires treeRect() here, not rect() (design coordinates inside a
     // Frame; the facade tree is unframed today, where the two agree, but
     // the contract is the poll's space either way).
-    tooltip_->showAt(gui_.context(), target->treeRect());
+    // L8 2026-12-13 (JD): centred horizontally just BELOW the cursor (the polled pointer, same space as
+    // the tree), clamped to the screen; flips above only at the bottom edge. Without a pointer yet
+    // (synthetic hover), fall back to the old anchored placement.
+    if (pointerSeen_)
+      tooltip_->showBelowPoint(gui_.context(), lastPointer_.x, lastPointer_.y, kTooltipCursorGap);
+    else
+      tooltip_->showAt(gui_.context(), target->treeRect());
     touchPaint();
     noteTooltipBump();
   }
@@ -737,7 +773,7 @@ void cUiRoot::prunePopupOwner(lithogui::Widget* owner) {
 
 void cUiRoot::paint(litholattice::HudLayer& hud,
                     std::function<std::optional<Color>(int)> images,
-                    std::function<const litholattice::Image*(int)> icons) const {
+                    std::function<const litholattice::Image*(int)> icons, bool composeHud) const {
   // JD paint ruling (2026-11-09, supersedes the WS4 heartbeat): the
   // GUI paints ONLY when marked dirty, at most once per frame, and
   // dirty is marked by interaction and state change. The main layer
@@ -764,23 +800,30 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
     // result counts as a no-op rebuild (a dirty bump that changed no
     // pixel). A shallow copy is enough: the layer's vectors are the
     // content, and the atlas is compared by stamp below.
+    // L8 opt 06 (Seven): no snapshot copy of the old layer. A first build renders straight into the
+    // cache; a rebuild renders into the retained spare layer (capacity kept), compares it with the
+    // cache it replaces, then swaps the two layers' contents (O(1) vector swaps).
     const bool hadMainCache = paintCache_ != nullptr;
-    litholattice::HudLayer prevMain;
-    if (hadMainCache) prevMain = *paintCache_;
     ++mainPaintCalls_;
     if (!paintCache_) paintCache_ = std::make_unique<litholattice::HudLayer>();
+    litholattice::HudLayer* mainOut = paintCache_.get();
+    if (hadMainCache) {
+      if (!paintSpare_) paintSpare_ = std::make_unique<litholattice::HudLayer>();
+      paintSpare_->scale = paintCache_->scale;
+      mainOut = paintSpare_.get();
+    }
     // Repaint into a clean layer: render() appends (the dynamic branch
     // below has always cleared first; the main cache did not, so every
     // rebuild stacked a full copy of the layer onto the last... menu
     // 24 -> 48 draws, HUD 4,892 -> 9,783, proven on the bench
     // 2026-11-09, Phase B step 1). The atlas stamp resets with it: a
     // fresh render re-stamps from the atlas it actually used.
-    else {
-      paintCache_->rects.clear();
-      paintCache_->texts.clear();
-      paintCache_->draws.clear();
-      paintCache_->iconAtlas.reset();
-      paintCache_->iconAtlasVersion = 0;
+    if (hadMainCache) {
+      mainOut->rects.clear();
+      mainOut->texts.clear();
+      mainOut->draws.clear();
+      mainOut->iconAtlas.reset();
+      mainOut->iconAtlasVersion = 0;
     }
     lithogui::DrawList dl;
     PaintSink& sink = paintSink();
@@ -799,7 +842,7 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
     sink.theme = nullptr;
     dl.absorb(ctxList);
     litholattice::cHudUiRenderer renderer(
-        *paintCache_,
+        *mainOut,
         [images](int id) -> std::optional<lithogui::Color> {
           if (!images) return std::nullopt;
           if (auto c = images(id)) return toGui(*c);
@@ -807,11 +850,17 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
         },
         [&icons](int id) -> const litholattice::Image* { return icons ? icons(id) : nullptr; });
     renderer.render(dl);
+    mainIconDraws_ = 0;  // L8 opt 05: the icon-draw count is a property of the rebuilt layer, not of every frame
+    for (const auto& d : mainOut->draws)
+      if (d.icon) ++mainIconDraws_;
     paintGenBuilt_ = paintGen_;
     paintPopupsBuilt_ = popups;
     paintViewportBuilt_ = {rr.w, rr.h};
     paintRebuilt_ = true;
-    if (hadMainCache && hudLayersEqual(prevMain, *paintCache_)) ++mainPaintNoop_;
+    if (hadMainCache) {
+      if (hudLayersEqual(*paintCache_, *mainOut)) ++mainPaintNoop_;
+      std::swap(*paintCache_, *mainOut);
+    }
   }
   // ---- dynamic readout layer: its own generation, its own cache.
   // Rebuilt at most once per frame (update() advances dynGen_ at most
@@ -824,12 +873,16 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
     // the main layer. The readout generation advances once per frame
     // by design, so dynPaintCalls_ tracks frames; dynPaintNoop_
     // tracks how many of those repaints changed nothing at all.
-    const bool hadDynCache = dynCache_ != nullptr;
-    litholattice::HudLayer prevDyn;
-    if (hadDynCache) prevDyn = *dynCache_;
+    const bool hadDynCache = dynCache_ != nullptr;  // L8 opt 06: spare-layer swap instead of a prev copy (see the main layer)
     ++dynPaintCalls_;
     if (!dynCache_) dynCache_ = std::make_unique<litholattice::HudLayer>();
-    else { dynCache_->rects.clear(); dynCache_->texts.clear(); dynCache_->draws.clear(); dynCache_->iconAtlas.reset(); dynCache_->iconAtlasVersion = 0; }  // repaint into a clean layer: render() appends
+    litholattice::HudLayer* dynOut = dynCache_.get();
+    if (hadDynCache) {
+      if (!dynSpare_) dynSpare_ = std::make_unique<litholattice::HudLayer>();
+      dynSpare_->scale = dynCache_->scale;
+      dynOut = dynSpare_.get();
+      dynOut->rects.clear(); dynOut->texts.clear(); dynOut->draws.clear(); dynOut->iconAtlas.reset(); dynOut->iconAtlasVersion = 0;  // repaint into a clean layer: render() appends
+    }
     lithogui::DrawList dl;
     PaintSink& sink = paintSink();
     sink.dl = &dl;
@@ -840,7 +893,7 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
     sink.dl = nullptr;
     sink.theme = nullptr;
     litholattice::cHudUiRenderer renderer(
-        *dynCache_,
+        *dynOut,
         [images](int id) -> std::optional<lithogui::Color> {
           if (!images) return std::nullopt;
           if (auto c = images(id)) return toGui(*c);
@@ -848,10 +901,16 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
         },
         [&icons](int id) -> const litholattice::Image* { return icons ? icons(id) : nullptr; });
     renderer.render(dl);
+    dynIconDraws_ = 0;
+    for (const auto& d : dynOut->draws)
+      if (d.icon) ++dynIconDraws_;
     dynGenBuilt_ = dynGen_;
     dynVisibleBuilt_ = true;
     dynamicRebuilt_ = true;
-    if (hadDynCache && hudLayersEqual(prevDyn, *dynCache_)) ++dynPaintNoop_;
+    if (hadDynCache) {
+      if (hudLayersEqual(*dynCache_, *dynOut)) ++dynPaintNoop_;
+      std::swap(*dynCache_, *dynOut);
+    }
   } else {
     if (!dynVisible_ && dynVisibleBuilt_) dynVisibleBuilt_ = false;  // readouts hidden: layer drops to empty
     dynamicRebuilt_ = false;
@@ -861,8 +920,10 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
   // The target is ASSIGNED, never appended to: callers may hand paint()
   // a layer that already holds a previous frame (the selftest does),
   // and the old append-onto-nonempty behaviour doubled the frame.
+  const bool dynIn = dynVisible_ && dynCache_;
+  if (composeHud) {  // L8 opt 05: stream-only callers skip this full-layer copy every frame
   hud = *paintCache_;
-  if (dynVisible_ && dynCache_) {
+  if (dynIn) {
     hud.rects.insert(hud.rects.end(), dynCache_->rects.begin(), dynCache_->rects.end());
     hud.texts.insert(hud.texts.end(), dynCache_->texts.begin(), dynCache_->texts.end());
     hud.draws.insert(hud.draws.end(), dynCache_->draws.begin(), dynCache_->draws.end());
@@ -876,19 +937,21 @@ void cUiRoot::paint(litholattice::HudLayer& hud,
     hud.iconAtlas = dynCache_->iconAtlas;
     hud.iconAtlasVersion = dynCache_->iconAtlasVersion;
   }
-  paintDrawCount_ = hud.draws.size() + hud.rects.size() + hud.texts.size();
-  paintRectCount_ = hud.rects.size();
-  paintTextCount_ = hud.texts.size();
-  paintDrawOnlyCount_ = hud.draws.size();
-  paintIconCount_ = 0;  // textured icons (Phase B step 1): one draw per icon slot
-  for (const auto& d : hud.draws)
-    if (d.icon) ++paintIconCount_;
+  }  // composeHud
+  // Counters straight from the two caches (what the composed layer would hold): no per-frame walk of
+  // every draw for the icon count (it is counted once per rebuild above).
+  const size_t dr = dynIn ? dynCache_->rects.size() : 0, dt = dynIn ? dynCache_->texts.size() : 0, dd = dynIn ? dynCache_->draws.size() : 0;
+  paintRectCount_ = paintCache_->rects.size() + dr;
+  paintTextCount_ = paintCache_->texts.size() + dt;
+  paintDrawOnlyCount_ = paintCache_->draws.size() + dd;
+  paintDrawCount_ = paintDrawOnlyCount_ + paintRectCount_ + paintTextCount_;
+  paintIconCount_ = mainIconDraws_ + (dynIn ? dynIconDraws_ : 0);  // textured icons (Phase B step 1): one draw per icon slot
 }
 
 void cUiRoot::paintSplit(litholattice::HudLayer& hud, litholattice::HudLayerSplit& split,
                          std::function<std::optional<Color>(int textureId)> images,
-                         std::function<const litholattice::Image*(int textureId)> icons) const {
-  paint(hud, std::move(images), std::move(icons));
+                         std::function<const litholattice::Image*(int textureId)> icons, bool composeHud) const {
+  paint(hud, std::move(images), std::move(icons), composeHud);
   split = {};
   // The static stream is the main paint cache under its build key:
   // paintGenBuilt_ advances exactly when that cache was rebuilt, and

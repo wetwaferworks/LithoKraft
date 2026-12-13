@@ -1391,6 +1391,10 @@ void cSoftwareRenderer::rasterizeTrisShaded(int nt, const float* const (*tv)[3],
     const uint32_t cell = std::max<uint32_t>(1u, uint32_t(f.texScale) / 32u), tile = uint32_t(f.texScale);
     auto keyAt = [&](uint32_t x) { const uint32_t t = f.texData[base + swTexelIndex(f, x, ty)]; return readout3Key(int((t >> 16) & 0xFF), int((t >> 8) & 0xFF), int(t & 0xFF)); };
     const int key = readout3Key(r, g, b);
+    // 2026-12-13 L8 (CloudAtlas v2 art): Memor ring (R = 240) lit above 0; alpha cap codes 254 / 253 / 252 (readout_decode.h).
+    const int a = int((mk >> 24) & 0xFF);
+    if (readout3Ring(r, g, b)) return int(tlQuadValue) > 0;
+    if (key > 0 && readout3IsCode(a)) return readout3CodeLit(key, a, int(tlQuadValue));
     return readout3KeyLit(key, int(tlQuadValue), tx >= cell ? keyAt(tx - cell) : 0, tx + cell < tile ? keyAt(tx + cell) : 0);
   };
   // 2026-12-04 L5 (JD: wire showed the 0..64 number; CloudAtlas wire v3): Trace centre readout, the CPU mirror of

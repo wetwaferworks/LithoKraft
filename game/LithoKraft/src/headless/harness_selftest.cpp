@@ -1178,7 +1178,8 @@ void testD9FlickerSnapshot(Checker& check) {
   gui.closeInventory();
 }
 
-// D9 2026-11-12 FIX 2 (JD): the painted HUD hotbar outline (3 px, #8A2EFF, selected slot only).
+// D9 2026-11-12 FIX 2 (JD): the painted HUD hotbar outline (selected slot only).
+// L8 2026-12-13 (JD): #B266FF, 4 px x the slot's frame scale (scales like the unselected border).
 void testD9HotbarOutlinePaint(Checker& check) {
   cGameUi gui(cGameUi::Callbacks{});
   HudModel m;
@@ -1198,6 +1199,8 @@ void testD9HotbarOutlinePaint(Checker& check) {
     const auto* sel = bar && bar->children().size() > 1 ? dynamic_cast<const ui::cWidget*>(bar->children()[1].get()) : nullptr;
     const auto* other = bar && !bar->children().empty() ? dynamic_cast<const ui::cWidget*>(bar->children()[0].get()) : nullptr;
     int violet = 0, inSel = 0, rows = 0, cols = 0, darkOnOther = 0, violetOnOther = 0;
+    const auto* selSlot = dynamic_cast<const ui::cSlot*>(sel);
+    const float ow = 4.f * (selSlot ? selSlot->scale() : 1.f);  // L8: expected band thickness (px)
     const ui::Color bd = gui.root().theme().style("hotbar_slot").border;
     auto within = [](const auto& d, const lithogui::Rect& r) {
       return d.x >= r.x - 1.f && d.y >= r.y - 1.f && d.x + d.w <= r.x + r.w + 1.f && d.y + d.h <= r.y + r.h + 1.f;
@@ -1209,8 +1212,8 @@ void testD9HotbarOutlinePaint(Checker& check) {
       if (sel && isViolet && within(d, sel->rect())) {
         ++inSel;
         const auto r = sel->rect();
-        if (std::fabs(d.h - 3.f) < 0.01f && std::fabs(d.w - r.w) < 1.f) ++rows;  // the HUD renderer snaps rects to whole pixels
-        if (std::fabs(d.w - 3.f) < 0.01f && std::fabs(d.h - (r.h - 6.f)) < 1.f) ++cols;
+        if (std::fabs(d.h - ow) < 1.f && std::fabs(d.w - r.w) < 1.f) ++rows;  // the HUD renderer snaps rects to whole pixels
+        if (std::fabs(d.w - ow) < 1.f && std::fabs(d.h - (r.h - 2.f * ow)) < 2.f) ++cols;
       }
       if (other && within(d, other->rect())) {
         if (isViolet) ++violetOnOther;
@@ -1226,7 +1229,7 @@ void testD9HotbarOutlinePaint(Checker& check) {
           std::printf("    draw %.2f %.2f %.2f %.2f rgba %.3f %.3f %.3f %.3f\n", d.x, d.y, d.w, d.h, d.r, d.g, d.b, d.a);
     }
     check(sel && violet == 4 && inSel == 4 && rows == 2 && cols == 2,
-          "hotbar (D9): the selected HUD slot paints a 3 px #8A2EFF outline (4 bands, nothing violet elsewhere)");
+          "hotbar (L8): the selected HUD slot paints a 4 px x scale #B266FF outline (4 bands, nothing violet elsewhere)");
     check(other && violetOnOther == 0 && darkOnOther == 4,
           "hotbar (D9): an unselected hotbar slot keeps the thin dark border, distinct from the selected violet");
   }

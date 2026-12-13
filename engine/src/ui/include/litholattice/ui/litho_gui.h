@@ -2804,9 +2804,26 @@ public:
     // (which is design coordinates there). Placement itself
     // never converts - the anchor arrives ready.
     void showAt(UiContext& ctx, Rect anchor);
+    // L8 2026-12-13 (LithoKraft creative tooltip, JD): centred horizontally
+    // on a point (the pointer, tree space) and placed gap px BELOW it; clamped
+    // to the viewport, flipped above the point only when there is no room
+    // below. Same sizing as showAt (text style + padding).
+    void showBelowPoint(UiContext& ctx, float px, float py, float gap);
+    // Text style for the label (font size / weight / colour); nullopt = the
+    // context's bodyText as before.
+    void setTextStyle(const std::optional<TextStyle>& ts) { label_->textStyle = ts; }
+    const std::optional<TextStyle>& textStyle() const { return label_->textStyle; }
+    // Background override (opaque high-contrast tips); nullopt = the theme's
+    // panelBg refreshed per show, as before.
+    void setBackgroundOverride(const std::optional<Color>& c) { bgOverride_ = c; }
+    // The frame the last show placed (selftests read it).
+    Rect shownFrame() const { return shown_; }
     void hide() { close(); }
 private:
+    void measure(const UiContext& ctx, float& w, float& h) const;
     Label* label_ = nullptr;
+    std::optional<Color> bgOverride_;
+    Rect shown_{};
 };
 
 // ---------------------------------------------------------------- context

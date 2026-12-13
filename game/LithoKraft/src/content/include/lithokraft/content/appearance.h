@@ -4,6 +4,7 @@
 #include "lithokraft/engine.h"
 #include "litholattice/render/block_appearance.h"
 #include "litholattice/world/raycast.h"
+#include <cstring>
 #include <utility>
 #include "lithokraft/content/foliage.h"     // B9 2026-11-12: Via B quads
 #include "lithokraft/content/trace_link.h"  // B9 2026-11-12: viaSideOk (the sim's via link rule)
@@ -57,6 +58,26 @@ void v2ReadoutFootprint(int roX, int roY, int& x0, int& x1, int& z0, int& z1, in
 /// 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the three-digit readout digit box in 128 px (11 x 7 cells), the same
 /// for all nine components (Dialor, Thresholdor, Latchor, Randor, Memor, Catchor, Breakor, Fusor Sum, Countor).
 inline constexpr int kReadout3W = 44, kReadout3H = 28;
+/// 2026-12-13 L8 (JD, CloudAtlas three-digit readouts, v2 art with the 7 fix): eight components draw their readout from
+/// <tex>_v3_readout_mask_v2 (encoding v2 + alpha cap codes 254 / 253 / 252, Memor ring R = 240), digit box kReadout3W x
+/// kReadout3H at these 128-space origins (CloudAtlas NOTES.md). Countor keeps <tex>_v2_readout3_mask; the Repeator keeps
+/// its two-digit readout; pack_16 has no L8 mask and keeps the two-digit overlays.
+inline constexpr const char* kReadout3MaskSuffixL8 = "_v3_readout_mask_v2";
+struct Readout3OriginL8 { const char* tex; int ox, oy; };
+inline constexpr Readout3OriginL8 kReadout3L8[8] = {
+    {"dialor", 60, 52}, {"breakor", 28, 52}, {"fusor_sum", 40, 40}, {"memor", 40, 52},
+    {"thresholdor", 40, 48}, {"randor", 40, 52}, {"fast_latch", 40, 40}, {"catchor", 40, 48}};
+/// Memor's ring band (R = 240): 28 squares in a one-cell band 3 cells (12 px at 128) outside the digit box on every side.
+inline constexpr int kMemorRingPad = 12;
+inline const Readout3OriginL8* readout3L8Of(const char* tex) {
+  if (!tex) return nullptr;
+  for (const Readout3OriginL8& o : kReadout3L8) if (std::strcmp(o.tex, tex) == 0) return &o;
+  return nullptr;
+}
+/// The overlay quad's box (128 space) for an L8 readout: the digit box, grown by the ring band for Memor.
+inline void readout3QuadBox(const char* tex, int& x, int& y, int& w, int& h) {
+  if (tex && std::strcmp(tex, "memor") == 0) { x -= kMemorRingPad; y -= kMemorRingPad; w += 2 * kMemorRingPad; h += 2 * kMemorRingPad; }
+}
 /// The overlay look of a three-digit readout: kShadeReadout3, value 0..255 in the value byte, the lit flag in
 /// FaceLook::fine bit 0 (vertex mode bit 6, so the value keeps all eight bits).
 inline FaceLook readout3Look(int value, bool lit) {

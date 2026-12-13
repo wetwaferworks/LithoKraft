@@ -4504,12 +4504,39 @@ Tooltip::Tooltip(std::string id, std::string text)
     addChild(std::move(label));
 }
 
+void Tooltip::measure(const UiContext& ctx, float& w, float& h) const {
+    ApproxTextMetrics approx;
+    const TextStyle ts = label_->textStyle ? *label_->textStyle : ctx.style().bodyText;
+    w = approx.measure(text(), ts) + padding.l + padding.r + 2.0f;
+    h = approx.lineHeight(ts) + padding.t + padding.b + 2.0f;
+}
+
+void Tooltip::showBelowPoint(UiContext& ctx, float px, float py, float gap) {
+    float w = 0.0f, h = 0.0f;
+    measure(ctx, w, h);
+    float x = px - w * 0.5f;
+    float y = py + gap;
+    if (Widget* root = ctx.root()) {
+        const Rect vp = root->rect();
+        if (vp.h > 0 && y + h > vp.y + vp.h) y = py - h - 4.0f;  // no room below: flip above the point
+        if (vp.w > 0) x = std::min(x, vp.x + vp.w - w);
+        x = std::max(x, vp.x);
+        if (vp.h > 0) y = std::min(y, std::max(vp.y, vp.y + vp.h - h));
+        y = std::max(y, vp.y);
+    } else {
+        x = std::max(0.0f, x);
+        y = std::max(0.0f, y);
+    }
+    setFrame({x, y, w, h});
+    shown_ = {x, y, w, h};
+    setBackground(bgOverride_ ? *bgOverride_ : ctx.style().panelBg);
+    ctx.openPopup(this);
+}
+
 void Tooltip::showAt(UiContext& ctx, Rect anchor) {
     const Style& style = ctx.style();
-    ApproxTextMetrics approx;
-    TextStyle ts = label_->textStyle ? *label_->textStyle : style.bodyText;
-    float w = approx.measure(text(), ts) + padding.l + padding.r + 2.0f;
-    float h = approx.lineHeight(ts) + padding.t + padding.b + 2.0f;
+    float w = 0.0f, h = 0.0f;
+    measure(ctx, w, h);
     float x = std::max(0.0f, anchor.x + anchor.w * 0.5f - w * 0.5f);
     float y = anchor.y - h - 4.0f;
     if (y < 0.0f) y = anchor.y + anchor.h + 4.0f;
@@ -4522,7 +4549,8 @@ void Tooltip::showAt(UiContext& ctx, Rect anchor) {
         if (vp.h > 0) y = std::min(y, std::max(vp.y, vp.y + vp.h - h));
     }
     setFrame({x, y, w, h});
-    setBackground(style.panelBg); // theme's panel tone, refreshed per show
+    shown_ = {x, y, w, h};
+    setBackground(bgOverride_ ? *bgOverride_ : style.panelBg); // theme's panel tone, refreshed per show
     ctx.openPopup(this);
 }
 

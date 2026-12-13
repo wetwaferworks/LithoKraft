@@ -53,6 +53,30 @@ inline bool readout3KeyLit(int key, int v, int leftKey, int rightKey) {
   return seg == 0 ? ((d == 1 && x2) || (d == 4 && (x0 || x2))) : x2;
 }
 
+/// 2026-12-13 L8 (JD, CloudAtlas three-digit readouts v2 art): mask alpha cap codes on the segment a / d cells of each
+/// digit slot: 254 = lit for 1 and 4 (x2 y0), 253 = 4 only (x0 y0), 252 = 1, 4 and 7 (x2 y6, the 7 stem reaches the bottom
+/// row). Alpha 255 keeps the neighbour rule (readout3KeyLit), so the CTAD-14 v2, Countor and wire masks decode as before.
+/// Mirror of chunk_shading.glsl rd3IsCode / rd3CodeLit / rd3Ring.
+inline bool readout3IsCode(int a) { return a >= 252 && a <= 254; }
+inline bool readout3CodeLit(int key, int a, int v) {
+  if (key <= 0) return false;
+  const int pos = key > 14 ? 0 : (key >= 8 ? 2 : 1), seg = key > 14 ? key - 15 : (key >= 8 ? key - 8 : key - 1);
+  const int d = pos == 0 ? (v / 100) % 10 : pos == 1 ? (v / 10) % 10 : v % 10;
+  if ((kReadoutSeg7[d] >> seg) & 1) return true;
+  if (seg != 0 && seg != 3) return false;
+  return a == 254 ? (d == 1 || d == 4) : a == 253 ? d == 4 : a == 252 ? (d == 1 || d == 4 || d == 7) : false;
+}
+/// Memor ring square (R = 240, index 15; G = coverage): lit when the stored value is above 0. G < 128 (the G = 1 corner
+/// marks in every v2 mask) never draws.
+inline bool readout3Ring(int r, int g, int b) { return g >= 128 && (r + 8) / 16 == 15 && b < 8; }
+/// The full L8 texel rule (ring, alpha codes, else the neighbour rule); leftKey / rightKey as readout3KeyLit.
+inline bool readout3TexelLitA(int r, int g, int b, int a, int v, int leftKey, int rightKey) {
+  if (readout3Ring(r, g, b)) return v > 0;
+  const int key = readout3Key(r, g, b);
+  if (key <= 0) return false;
+  return readout3IsCode(a) ? readout3CodeLit(key, a, v) : readout3KeyLit(key, v, leftKey, rightKey);
+}
+
 /// Trace centre readout (CloudAtlas wire v3): 0 = off the plate (mask alpha < 128), 1 = plate, 2 = unlit segment, 3 = lit.
 inline int wireReadout3Kind(int a, int key, int v, int leftKey, int rightKey) {
   if (a < 128) return 0;

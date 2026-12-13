@@ -535,6 +535,23 @@ void testGameUi(Checker& check) {
     if (const auto* tip = gui.root().tooltipForTest()) tipText = tip->text();
     const std::string want = blockRegistry().def(paletteBlocksGrouped().front()).name.data();
     check(gui.root().tooltipVisible() && tipText == want, "tooltip: resting on a palette slot names the block");
+    // L8 2026-12-13 (JD): the tip is centred horizontally just below the cursor, inside the screen,
+    // bold (weight >= 700), larger than body text, opaque high-contrast background.
+    if (const auto* tip = gui.root().tooltipForTest(); tip && firstCell) {
+      const lithogui::Rect f = tip->shownFrame();
+      const ui::Vec2 p = center(*firstCell);
+      const bool clampedX = f.x <= 0.5f || f.x + f.w >= 1600.f - 0.5f;
+      check((clampedX || std::fabs((f.x + f.w * 0.5f) - p.x) < 1.f) && f.y >= p.y + 1.f && f.y <= p.y + 40.f,
+            "tooltip (L8): centred horizontally just below the cursor");
+      check(f.x >= -0.5f && f.y >= -0.5f && f.x + f.w <= 1600.5f && f.y + f.h <= 1000.5f, "tooltip (L8): the tip stays inside the screen");
+      const auto& ts = tip->textStyle();
+      check(ts && ts->weight >= 700 && ts->size > 14.f,
+            "tooltip (L8): drawn bold and larger than the 14 px body text");
+      const ui::Color bg = gui.root().theme().style("tooltip").background, tx = gui.root().theme().style("tooltip").text;
+      check(bg.a >= 0.999f && bg.r + bg.g + bg.b < 0.1f && tx.r + tx.g + tx.b > 2.9f, "tooltip (L8): opaque dark background with white text");
+    } else {
+      check(false, "tooltip (L8): tip visible for the placement checks");
+    }
     gui.root().handleEvent(ui::UiEvent::move({4, 4}));
     gui.update(m, {1600, 1000}, 0.016f);
   }
@@ -580,6 +597,67 @@ void testGameUi(Checker& check) {
     }
     check(worn == 8 && acc == 6 && hands == 2,
           "creative screen: 8 worn slots, 6 accessory slots, and the two hand slots outside the hotbar");
+    // L8 2026-12-13 (JD): the hands sit one row above the hotbar, Left Hand flush with the hotbar's left
+    // end, Right Hand flush with its right end; the hotbar row is the 16 slots alone (wider cells), the
+    // hand slots keep flats 16 / 17, and the hand labels overlap neither the slots, the hover readout
+    // nor the hotbar, at every tested resolution.
+    {
+      const auto findId = [](const auto& self, lithogui::Widget& w, const char* id) -> ui::cWidget* {
+        if (auto* cw = dynamic_cast<ui::cWidget*>(&w); cw && cw->facadeId() == id) return cw;
+        for (const auto& c : w.children())
+          if (ui::cWidget* f = self(self, *c, id)) return f;
+        return nullptr;
+      };
+      const auto overlap = [](const lithogui::Rect& a, const lithogui::Rect& b) {
+        return a.x < b.x + b.w - 0.5f && b.x < a.x + a.w - 0.5f && a.y < b.y + b.h - 0.5f && b.y < a.y + a.h - 0.5f;
+      };
+      bool placed = true, flats = true, noOverlap = true, sixteen = true;
+      std::string where;
+      for (const auto& vp : std::array<std::pair<int, int>, 4>{{{1600, 1000}, {1920, 1080}, {1280, 720}, {800, 600}}}) {
+        for (int i = 0; i < 4; ++i) gui.update(m, {float(vp.first), float(vp.second)}, 0.016f);
+        ui::cWidget* invN = gui.root().topModal();
+        if (!invN) { placed = false; break; }
+        auto* hot = dynamic_cast<ui::cGridPanel*>(findId(findId, *invN, "creative-hotbar"));
+        auto* hl = dynamic_cast<ui::cSlot*>(findId(findId, *invN, "creative-hand-l"));
+        auto* hr = dynamic_cast<ui::cSlot*>(findId(findId, *invN, "creative-hand-r"));
+        ui::cWidget* ll = findId(findId, *invN, "creative-hand-l-label");
+        ui::cWidget* rl = findId(findId, *invN, "creative-hand-r-label");
+        std::vector<const ui::cSlot*> cells;
+        if (hot)
+          for (const auto& c : hot->children())
+            if (auto* s = dynamic_cast<const ui::cSlot*>(c.get())) cells.push_back(s);
+        const std::string tag = std::to_string(vp.first) + "x" + std::to_string(vp.second);
+        if (!hot || !hl || !hr || !ll || !rl || cells.size() != size_t(kInvHotbarSlots) || hot->columns() != kInvHotbarSlots) {
+          sixteen = false;
+          where += " " + tag + ":widgets";
+          continue;
+        }
+        const lithogui::Rect a = hl->rect(), b = hr->rect(), c0 = cells.front()->rect(), c15 = cells.back()->rect();
+        if (std::fabs(a.x - c0.x) > 1.f || std::fabs((b.x + b.w) - (c15.x + c15.w)) > 1.f || a.y + a.h > c0.y + 0.5f ||
+            b.y + b.h > c15.y + 0.5f) {
+          placed = false;
+          char buf[160];
+          std::snprintf(buf, sizeof buf, " %s:place[L %.1f,%.1f c0 %.1f,%.1f R %.1f c15 %.1f]", tag.c_str(), a.x, a.y + a.h, c0.x, c0.y,
+                        b.x + b.w, c15.x + c15.w);
+          where += buf;
+        }
+        if (hl->data() != (1 << 20) + 16 || hr->data() != (1 << 20) + 17) flats = false;
+        const lithogui::Rect lr = ll->rect(), rr = rl->rect();
+        const ui::cWidget* hov = nullptr;
+        if (auto* row = findId(findId, *invN, "creative-hand-row"))
+          for (const auto& c : row->children())
+            if (auto* cw = dynamic_cast<const ui::cWidget*>(c.get()); cw && cw != hl && cw != hr && cw != ll && cw != rl) hov = cw;
+        bool clear = !overlap(lr, a) && !overlap(lr, b) && !overlap(rr, a) && !overlap(rr, b) && !overlap(lr, rr) && lr.w > 0 && rr.w > 0;
+        if (hov) clear = clear && !overlap(lr, hov->rect()) && !overlap(rr, hov->rect());
+        for (const auto* s : cells) clear = clear && !overlap(lr, s->rect()) && !overlap(rr, s->rect()) && !overlap(a, s->rect()) && !overlap(b, s->rect());
+        if (!clear) { noOverlap = false; where += " " + tag + ":overlap"; }
+      }
+      if (!where.empty()) std::printf("  hands-up diag:%s\n", where.c_str());
+      check(sixteen, "creative screen (L8): the hotbar row is exactly the 16 hotbar slots (16 columns), hands moved out");
+      check(placed, "creative screen (L8): Left Hand sits above the hotbar's left end, Right Hand above its right end");
+      check(flats, "creative screen (L8): the moved hand slots keep flat indices 16 (Left) and 17 (Right)");
+      check(noOverlap, "creative screen (L8): hand labels and hand slots overlap nothing (each other, the hover readout, the hotbar)");
+    }
     // JD alignment correction (2026-11-09 08:01 EST): the left worn
     // column (Head/Face/Chest/Arms, gear flats kCarrySlots + 0/5/1/4: 82/87/83/86 since the
     // B9 four-row grid, 50/55/51/54 before) shares ONE x,
@@ -1450,24 +1528,25 @@ void testHudSlotResidency(Checker& check) {
 // C9 2026-11-12 (JD): the HUD hotbar's selected-slot outline has its own steady style (no blink /
 // pulse: the colour is a constant style, not animated), and only the hotbar uses it.
 // D9 2026-11-12 (JD): deeper, more saturated violet #8A2EFF, opaque, 3 px thick.
+// L8 2026-12-13 (JD / Mr Data spec): brighter #B266FF (178,102,255), opaque, 4 px at the base cell.
 void testHotbarOutlinePurple(Checker& check) {
   const ui::Theme t = ui::Theme::defaults();
   const ui::Color hc = t.style("hotbar_slot").accent, sc = t.style("slot").accent;
   auto nearC = [](float a, float b) { return std::fabs(a - b) < 0.5f / 255.f; };
-  check(t.hasStyle("hotbar_slot") && nearC(hc.r, 138.f / 255.f) && nearC(hc.g, 46.f / 255.f) && nearC(hc.b, 1.f) && nearC(hc.a, 1.f),
-        "hotbar (D9): the built-in hotbar outline colour is #8A2EFF (138,46,255), opaque");
-  check(t.style("hotbar_slot").selectedWidth == 3.f, "hotbar (D9): the built-in hotbar selected outline is 3 px thick");
+  check(t.hasStyle("hotbar_slot") && nearC(hc.r, 178.f / 255.f) && nearC(hc.g, 102.f / 255.f) && nearC(hc.b, 1.f) && nearC(hc.a, 1.f),
+        "hotbar (L8): the built-in hotbar outline colour is #B266FF (178,102,255), opaque");
+  check(t.style("hotbar_slot").selectedWidth == 4.f, "hotbar (L8): the built-in hotbar selected outline is 4 px thick (base cell)");
   {
     auto sat = [](float r, float g, float b) { const float mx = std::max({r, g, b}), mn = std::min({r, g, b}); return mx > 0 ? (mx - mn) / mx : 0.f; };
     auto lum = [](float r, float g, float b) {
       auto lin = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
       return 0.2126f * lin(r) + 0.7152f * lin(g) + 0.0722f * lin(b);
     };
-    const float c9r = 169.f / 255.f, c9g = 112.f / 255.f, c9b = 1.f;
+    const float d9r = 138.f / 255.f, d9g = 46.f / 255.f, d9b = 1.f;
     const ui::Color bg = t.style("hotbar_slot").background;
     const float contrast = (lum(hc.r, hc.g, hc.b) + 0.05f) / (lum(bg.r, bg.g, bg.b) + 0.05f);
-    check(sat(hc.r, hc.g, hc.b) > sat(c9r, c9g, c9b) + 0.2f && lum(hc.r, hc.g, hc.b) < lum(c9r, c9g, c9b) && contrast >= 3.f,
-          "hotbar (D9): #8A2EFF is more saturated and deeper than C9's #A970FF and keeps >= 3:1 contrast on the slot background");
+    check(sat(hc.r, hc.g, hc.b) >= 0.55f && lum(hc.r, hc.g, hc.b) > lum(d9r, d9g, d9b) && contrast >= 4.5f,
+          "hotbar (L8): #B266FF is brighter than D9's #8A2EFF, stays clearly violet and keeps >= 4.5:1 contrast on the slot background");
   }
   check(nearC(sc.r, 1.f) && nearC(sc.g, 1.f) && nearC(sc.b, 1.f), "hotbar (C9): the generic slot outline stays white (other chrome unchanged)");
   cGameUi gui(cGameUi::Callbacks{});
@@ -1488,7 +1567,7 @@ void testHotbarOutlinePurple(Checker& check) {
     const ui::Color now = gui.root().theme().style("hotbar_slot").accent;
     steady = steady && nearC(now.r, hc.r) && nearC(now.g, hc.g) && nearC(now.b, hc.b) && nearC(now.a, hc.a);
   }
-  check(all && n == size_t(kHotbarSlots), "hotbar (D9): every HUD hotbar slot draws its selected outline with the hotbar_slot (#8A2EFF) style");
+  check(all && n == size_t(kHotbarSlots), "hotbar (L8): every HUD hotbar slot draws its selected outline with the hotbar_slot (#B266FF) style");
   check(steady, "hotbar (C9): the hotbar outline colour is steady over time (no blink / pulse)");
 }
 

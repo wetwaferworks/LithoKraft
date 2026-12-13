@@ -121,8 +121,9 @@ Theme Theme::defaults() {
   modPanel.padding = Edges::all(8.f);
   t.styles_["mod_panel"] = modPanel;
   Style tooltip = base;
-  tooltip.background = {0.02f, 0.02f, 0.03f, 0.95f};
-  tooltip.text = {1.f, 1.f, 0.85f, 1.f};
+  // L8 2026-12-13 (JD): higher-contrast tooltip: opaque black, pure white bold text (was 95% / cream).
+  tooltip.background = {0.f, 0.f, 0.f, 1.f};
+  tooltip.text = {1.f, 1.f, 1.f, 1.f};
   t.styles_["tooltip"] = tooltip;
   Style slot = base;
   slot.background = {0.12f, 0.12f, 0.14f, 0.9f};
@@ -134,9 +135,11 @@ Theme Theme::defaults() {
   // #8A2EFF (138,46,255; HSV 266 deg / 82% / 100%, vs C9's #A970FF at 56% saturation; the component
   // readout #A970FF itself is unchanged), opaque, steady, 3 px thick (unselected slots keep the thin
   // dark border).
+  // L8 2026-12-13 (JD / Mr Data spec, Seven): brighter #B266FF (178,102,255), 4 px, and the selected width
+  // scales with the slot size the same way the unselected border does (cSlot::paint multiplies by scale_).
   Style hotbarSlot = slot;
-  hotbarSlot.accent = {138.f / 255.f, 46.f / 255.f, 1.f, 1.f};
-  hotbarSlot.selectedWidth = 3.f;
+  hotbarSlot.accent = {178.f / 255.f, 102.f / 255.f, 1.f, 1.f};
+  hotbarSlot.selectedWidth = 4.f;
   t.styles_["hotbar_slot"] = hotbarSlot;
   return t;
 }

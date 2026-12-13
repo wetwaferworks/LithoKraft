@@ -6001,8 +6001,10 @@ FrameParams Game::frameParams(int width, int height) const {
     // split keeps working); the stream refs ride beside it so the
     // backends expand and upload static and dynamic separately.
     litholattice::HudLayerSplit hudSplit;
+    // L8 opt 05 (Seven): every backend returns before FrameParams::hud whenever hudStatic.layer is set (it
+    // always is after this call), so the composed copy of both layers is not built (composeHud = false).
     ui_.paintSplit(p.hud, hudSplit, *resources_.materials(), [this](BlockId b) { return resources_.icon(b); },
-                   [this](uint32_t itemId) { return resources_.itemIcon(itemId); });
+                   [this](uint32_t itemId) { return resources_.itemIcon(itemId); }, false);
     p.hudStatic = {hudSplit.staticLayer, hudSplit.staticGeneration};
     p.hudDynamic = {hudSplit.dynamicLayer, hudSplit.dynamicGeneration};
   }
