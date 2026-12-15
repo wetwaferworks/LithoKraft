@@ -229,7 +229,14 @@ void testMapCore() {
     // use the same formula as the fake sampler.
     const int32_t sx = -128 + 16, sz = -128 + 16;
     const uint8_t b = uint8_t(((sx + sz) / 64) % 5);
-    const auto& c = waferMapPalette()[b];
+    // Cleanup pass 2026-12-15: this was `const auto& c = waferMapPalette()[b];`
+    // -- a dangling reference. waferMapPalette() returns the array by value and
+    // operator[] is a function call, so the temporary's lifetime was NOT
+    // extended and c read dead stack (the check compared the rendered pixel
+    // against garbage and failed deterministically). Bind the palette to a
+    // named local first; the assertion itself is unchanged.
+    const auto pal = waferMapPalette();
+    const auto& c = pal[b];
     const uint8_t* p = m1.rgb.data();
     check(p[0] == c[0] && p[1] == c[1] && p[2] == c[2], "map: biome pixel has the palette color");
   }
