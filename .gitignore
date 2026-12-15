@@ -41,7 +41,13 @@ game/LithoKraft/saves/
 game/LithoKraft/logs/
 game/LithoKraft/config/
 LITHOKRAFT_BUILD_COUNTER.txt*
-BUILD_COUNTER*
+# Cleanup pass 2026-12-15: the blanket BUILD_COUNTER* rule (added by the
+# 2026-11-04 sync, the same commit that deleted the tracked file) kept the
+# engine counter untracked, so every fresh checkout silently reseeded it
+# from zero. BUILD_COUNTER.txt / BUILD_COUNTER.log are tracked again (JD
+# ruling 2026-12-15: canonical 0.0.0.0.0.0.1.22); only the counter script's
+# atomic-write temp files stay ignored.
+.build_counter-*
 *.orig-2026-11-04
 
 Lore/X-Raw-*.json
