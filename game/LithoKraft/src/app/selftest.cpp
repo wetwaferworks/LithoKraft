@@ -2105,18 +2105,26 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
         return t == "catchor2" ? std::string("textures/masks/catchor2_readout3_mask.png")
                                : "textures/blocks/" + t + "/" + t + "_v2_readout3_mask.png";
       };
+      // Cleanup pass 2026-12-15: five pins re-pinned deliberately, with the cause.
+      // The L8 batch (e79b864d, "Dialor/Breakor trim") re-exported exactly these
+      // five models -- breakor_closed, breakor_tripped, dialor_v01/v32/v64 -- but
+      // the pins below were not regenerated from the committed files, so the
+      // check failed on stale pins while the other 18 models and all masks
+      // matched. New values are the committed files' SHA-256 (verified against
+      // both the test's own hashing and sha256sum). The models load and decode
+      // as before; no model file was touched.
       static const char* const kModelSha[][2] = {
-          {"breakor_closed", "e8ab6362dbfa98fcade541f93e2f0a40b96083c3bc2130eafc8d98b712c24e98"},
-          {"breakor_tripped", "05d3ca312885c7ba52cc377fd4596537df4e718728560554d930093295d79ec3"},
+          {"breakor_closed", "d09d697131a61d9252af4886ab27e8231db7d8d68cb74b4fd02349cc2ad5106a"},
+          {"breakor_tripped", "cb77f9bd82bb251df6951183ce8c04d63aed0caa9cde1aa8acf04a82f0f9c424"},
           {"catchor_firing", "899cdec2548beaa0ce9da877e41364017bc0f0d6309bd1cc6fa86cc232b0caa2"},
           {"catchor_idle", "2cef76a13299dd711f4a2ec30067a7b4d82cbbfee252275f5adbfc93d080f0da"},
           {"countor_clamp_down", "4e4dced0a5eeee16b01427f0eb18b6e8b1183de12a5c589b59a01287d0e9db56"},
           {"countor_clamp_up", "114c31c6e0182ab5f07aa20a86f09293f332447de1fa7a5a0f2c3612cb52ed4a"},
           {"countor_wrap_down", "895006651323f8b07c04bf934f9731b4763c136afc9c05c3d9bd7119f6625187"},
           {"countor_wrap_up", "727359a079c7ede5a87c692eb3de4cdfa53e53561b8c923fbc67d843439b0581"},
-          {"dialor_v01", "81480f05fe93af6c427a1685e2aa2769a0df34eb2a82eb3e114728c608f0b8d8"},
-          {"dialor_v32", "5c6be78fc80e694cc84017c14dc4fa9cc2df79ae7b4a9dad031532814c17ba53"},
-          {"dialor_v64", "6a6cf7cac820ed9da2f7b82c49a0ec16451fe77cacb11d6572d5a78c4d477fbd"},
+          {"dialor_v01", "a7c8bae721164fe16e70fdca5ef8819c5e5ae3dae25410db87b7193b2eefca99"},
+          {"dialor_v32", "bf6b7dcfa6c39ef86221256152f071eb7794f892584a1684ad56b5704931b42e"},
+          {"dialor_v64", "0c2d71d07d7637fd069ef75a76e9447c63dbcf8f5a55d40dca1a43b8fed3fc76"},
           {"fusor_sum", "4f752be0788269fc68aa7074eb99ed18c3284cb1ddf74d1fb92c523db15ad076"},
           {"latchor_off", "67bef911309fc317af8b5edc36aa123541ce6b84eef2449dde8ebbbd08a8c614"},
           {"latchor_on", "4cd4ef266900651fd98749d940b96641f1f146d7a2acdcd18684b98b657a45bd"},
