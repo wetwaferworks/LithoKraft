@@ -851,6 +851,7 @@ void testFourRowLayout(Checker& check) {
     auto* grid = d ? dynamic_cast<ui::cGridPanel*>(d->find("creative-main-grid")) : nullptr;
     ui::cWidget* agent = d ? d->find("creative-agent") : nullptr;
     auto* hot = d ? dynamic_cast<ui::cGridPanel*>(d->find("creative-hotbar")) : nullptr;
+    ui::cWidget* handRow = d ? d->find("creative-hand-row") : nullptr;  // top of the hotbar section (L8)
     ui::cWidget* invWin = d ? d->find("creative-inventory-frame") : nullptr;
     std::vector<ui::cSlot*> cells;
     if (grid)
@@ -900,7 +901,13 @@ void testFourRowLayout(Checker& check) {
     if (ar.y + ar.h > gr.y + 0.5f || ar.y + ar.h > first.y + 0.5f || ar.y > first.y) { agentOk = false; where += " " + tag + ":agent"; }
     // Bottom: the last row sits at the bottom of the grid's rect, the hotbar section right under it
     // (less than one main cell between the last row and the hotbar row), no main cell under the hotbar.
-    const float toHot = hr.y - (last.y + last.h);
+    // Cleanup pass 2026-12-15: measure to the TOP OF THE HOTBAR SECTION (the hand
+    // row), not the hotbar grid. L8 (2026-12-13, JD) moved the hands up one row
+    // into the section's head row, so grid->hotbar-grid distance now includes the
+    // hand row's height (84 px at 1920x1080) and this check failed there while
+    // the layout matched its spec. The assertion is unchanged: last row directly
+    // above the hotbar section, within one main cell.
+    const float toHot = (handRow ? handRow->rect().y : hr.y) - (last.y + last.h);
     if (std::fabs((last.y + last.h) - (gr.y + gr.h)) > 0.5f || toHot < 0.f || toHot > cw) { bottomOk = false; where += " " + tag + ":bottom"; }
     const auto wr = invWin->rect();
     for (auto* c : cells) {
