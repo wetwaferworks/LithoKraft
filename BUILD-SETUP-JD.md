@@ -25,8 +25,16 @@ Other useful forms:
 ## What to expect
 - First build takes a while (it's fetching deps + compiling ~47k lines). Go make coffee.
 - `ctest` should show the same results as the crew's runs. Two tests are
-  grandfathered builder failures (`engine_sim`, `lithokraft_selftest`) —
-  they fail here too, that's expected, don't chase them.
+  known-red, with named causes (cleanup pass 2026-12-15; they are not
+  "expected failures" any more, they are open defects with diagnoses):
+  `engine_sim` fails one check — after `resetAfterFreeze()` with a worker
+  still stuck, no post-reset phase commits (Timing Handshake freeze
+  recovery, engine-side; the Archie H2 probe). `lithokraft_selftest`
+  fails two checks — the Pulsor's active top face is not animated (the
+  generated pack_64 resources.json names the static tint-mask texture
+  instead of the animation) and the trace_bake_cpu software-frame goldens
+  no longer match the renderer (drift since the 2026-11-16 pins, cause
+  unrecorded). Everything else should pass.
 - The game exe also runs `--selftest` for a quick smoke check.
 
 ## If something breaks
