@@ -1,3 +1,11 @@
+> **SUPERSEDED (cleanup pass, 2026-12-15).** This is a historical recon document,
+> dated 2026-10-18, kept as a record. The Emscripten/HTML5 implementation path it
+> scopes was never the shipped route: the web build that actually shipped is the
+> hand-written thin layer in `wasm/full/` (see `wasm/full/README.md`, 2026-10-20),
+> built on the in-house LithoRoot wasm32 toolchain (stock clang, no Emscripten,
+> per JD's strict rule). Do not plan work from this document; read `wasm/full/README.md`
+> and `engine/lithoroot/docs/TOOLCHAIN.md` for the current state.
+
 # WASM Readiness — LithoKraft Browser Build (recon, 2026-10-18)
 
 Scope: read-only recon of the receive tree (`~/workspace/torch-receive-2026-10-17/tree/`)
