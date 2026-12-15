@@ -71,6 +71,7 @@ extern "C" { __declspec(dllexport) DWORD NvOptimusEnablement = 1; __declspec(dll
 #include "noise_preview.h"
 #include "scripts_dir.h"
 #include "selftest.h"
+namespace lithokraft { int runTraceEval(); }  // Mr Data 2026-12-14: --trace-eval (8-bit Trace T01-T22), eval only
 #if defined(__wasm__)
 #include "litholattice/platform/lk_web.h"  // build 50 lineage: lk_frame_loop_set for the interactive web present fix
 #endif
@@ -1044,7 +1045,7 @@ int main(int argc, char** argv) {
   std::string logPath = defaultLogPath(argv[0]);
   std::string scriptsMode;  // --scripts source|exe|<dir>; empty = this build's default
   NoisePreviewOptions preview;
-  bool runPreview = false, runSelftest = false, runPerf = false;
+  bool runPreview = false, runSelftest = false, runPerf = false, runTraceEvalFlag = false;
   bool runHandshakeTest = false, hsGiven = false, seedGiven = false;
   bool mcpStdio = false;  // --mcp-stdio: engine MCP server on stdin/stdout (P2c, F-M9)
   bool runScenario = false; int scenarioTicks = 0, scenarioWorkers = 4, scenarioPhases = 4;
@@ -1337,6 +1338,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--preview-size")) preview.size = int(num(1, 16384));
     else if (!std::strcmp(argv[i], "--preview-scale")) preview.scale = float(num(1e-6, 1e6));
     else if (!std::strcmp(argv[i], "--preview-y")) preview.y = float(num(-1e6, 1e6));
+    else if (!std::strcmp(argv[i], "--trace-eval")) runTraceEvalFlag = true;
     else if (!std::strcmp(argv[i], "--selftest")) runSelftest = true;
     else if (!std::strcmp(argv[i], "--perf-headless")) { runPerf = true; if (i + 1 < argc && argv[i + 1][0] != '-') perfJson = argv[++i]; }
     else if (!std::strcmp(argv[i], "--bench-scene") && i + 1 < argc) {
@@ -1531,6 +1533,7 @@ int main(int argc, char** argv) {
     bench.copies = cfg.sceneCopies;
     return runPerfHeadless(perfJson, bench);
   }
+  if (runTraceEvalFlag) return lithokraft::runTraceEval();
   if (runSelftest) return runSelfTests(cfg.scriptsDir, packStack(findAssetDirs(argv[0]), "pack_64", {}), cfg.timingHandshake);
   if (runPreview) {  // headless tool: no window, no log file
     preview.seed = cfg.seed;
