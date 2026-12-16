@@ -2,7 +2,7 @@
 #include "randor.h"
 #include <algorithm>
 #include <cstdlib>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/randor_rng.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
@@ -21,6 +21,6 @@ ComponentStep cRandor::tick(const ComponentInputs& in, CellState st, ComponentMe
   return lkLevelStep({out, 0, makeState(n, f, 0, out > 0)}, n);
 }
 std::string cRandor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | range {}..{} | facing {}", d.name, randor::kLow, std::max(shownLevel(s), std::max(randor::kLow, 1)), facingName(stFacing(s)));
+  return litholattice::format("{} | range {}..{} | facing {}", d.name, randor::kLow, std::max(shownLevel(s), std::max(randor::kLow, 1)), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

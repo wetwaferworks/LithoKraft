@@ -1,5 +1,5 @@
 // cPlayer-operated components: switch, button, keyboard.
-#include <format>
+#include "litholattice/core/format.h"
 #include <tuple>
 #include "components.h"
 #include "lithokraft/content/signal.h"
@@ -22,7 +22,7 @@ class cSwitch final : public cCompBehavior {
     return withAttach(makeState(stValue(st), stFacing(st), 0, !stOn(st)), stAttach(st));
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} (right-click)", d.name, stOn(s) ? "ON" : "off");
+    return litholattice::format("{} | {} (right-click)", d.name, stOn(s) ? "ON" : "off");
   }
 };
 
@@ -42,7 +42,7 @@ class cInputButton final : public cCompBehavior {
     return withAttach(makeState(stValue(st), stFacing(st), 0, true), stAttach(st));
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} (right-click)", d.name, stOn(s) ? "pressed" : "up");
+    return litholattice::format("{} | {} (right-click)", d.name, stOn(s) ? "pressed" : "up");
   }
 };
 
@@ -69,7 +69,7 @@ class Keyboard final : public cCompBehavior {
     return makeState(stValue(st), stFacing(st), 0, !stOn(st));
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} | facing {}", d.name, stOn(s) ? "TYPING" : "right-click to type", facingName(stFacing(s)));
+    return litholattice::format("{} | {} | facing {}", d.name, stOn(s) ? "TYPING" : "right-click to type", facingName(stFacing(s)));
   }
 };
 

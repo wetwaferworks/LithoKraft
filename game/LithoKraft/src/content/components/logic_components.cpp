@@ -1,7 +1,7 @@
 // Signal-processing components: repeator, thresholder, redirector, pulsor, memory cell, fast latch.
 #include <cstdlib>
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "components.h"
 #include "latchor.h"
 #include "fusor_sum.h"  // PlayN (JD)
@@ -73,7 +73,7 @@ class cRepeator final : public cCompBehavior {
     return repeator::withColour(repeator::encode(stValue(st), stFacing(st), nidx, stOn(st)), repeator::colourOf(st));
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | delay {} ticks (setting {}/{}) | out {} | facing {}", d.name, repeator::delayTicks(s), repeator::delayIndex(s) + 1,
+    return litholattice::format("{} | delay {} ticks (setting {}/{}) | out {} | facing {}", d.name, repeator::delayTicks(s), repeator::delayIndex(s) + 1,
                        repeator::kSettings, shownLevel(s), facingName(stFacing(s)));
   }
 
@@ -92,7 +92,7 @@ class cRepeator final : public cCompBehavior {
 
 /// Readout shared by components whose value is their output strength.
 std::string describeOutput(const BlockDef& d, CellState s) {
-  return std::format("{} | out {} | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | out {} | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
 }
 
 /// Back = input, left = LOW reference, right = HIGH reference; output = input when it passes.
@@ -141,9 +141,9 @@ class cThresholdor final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     if (subtract(s))
-      return std::format("{} | mode subtract{} | out {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
+      return litholattice::format("{} | mode subtract{} | out {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
                          shownLevel(s), facingName(stFacing(s)));
-    return std::format("{} | mode compare{} | in {} | {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
+    return litholattice::format("{} | mode compare{} | in {} | {} | facing {}", d.name, readMode(s) ? " + read behind" : "",
                        shownLevel(s), stOn(s) ? "passing" : "blocked", facingName(stFacing(s)));
   }
 };
@@ -209,7 +209,7 @@ class cTimerBuffer final : public cCompBehavior {
     return makeState(r, stFacing(st), stAux(st), true);
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} | count {} | step {} ticks | facing {}", d.name, once(s) ? "once (repower to restart)" : "loop",
+    return litholattice::format("{} | {} | count {} | step {} ticks | facing {}", d.name, once(s) ? "once (repower to restart)" : "loop",
                        shownLevel(s), kSteps[stepIndex(s)], facingName(stFacing(s)));
   }
 };
@@ -292,7 +292,7 @@ class cRedirector final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     if (!split(s)) return describeOutput(d, s);
-    return std::format("{} | split | red Trace -> {} | blue Trace -> {} | out {} (colourless)", d.name, (s & kRedOff) ? "off" : facingName(stFacing(s)),
+    return litholattice::format("{} | split | red Trace -> {} | blue Trace -> {} | out {} (colourless)", d.name, (s & kRedOff) ? "off" : facingName(stFacing(s)),
                        (s & kBlueOff) ? "off" : facingName(blueFront(s)), shownLevel(s));
   }
 };
@@ -340,7 +340,7 @@ class cPulsor final : public cCompBehavior {
     return step;
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} | facing {}", d.name, stOn(s) ? "FIRING" : "idle", facingName(stFacing(s)));
+    return litholattice::format("{} | {} | facing {}", d.name, stOn(s) ? "FIRING" : "idle", facingName(stFacing(s)));
   }
 };
 
@@ -364,8 +364,8 @@ class cMemor final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const int v = shownLevel(s);
-    if (!v) return std::format("{} | empty | facing {}", d.name, facingName(stFacing(s)));
-    return std::format("{} | stored {} ('{}') | facing {}", d.name, v, v <= 64 ? sixbitChar(v - 1) : '?', facingName(stFacing(s)));
+    if (!v) return litholattice::format("{} | empty | facing {}", d.name, facingName(stFacing(s)));
+    return litholattice::format("{} | stored {} ('{}') | facing {}", d.name, v, v <= 64 ? sixbitChar(v - 1) : '?', facingName(stFacing(s)));
   }
 };
 
@@ -509,17 +509,17 @@ class cCatchor final : public cCompBehavior {
     if constexpr (kSignalU8) {
       // The exact channel lives in memory; the cell shows its palette shade (4 levels per shade).
       const int sh = std::max(1, stValue(s)), lo = std::max(1, 4 * sh - 2), hi = std::min(255, 4 * sh + 1);
-      const std::string ch = sh == 1 ? std::string("1-2") : std::format("{}-{}", lo, hi);
-      if (!wired(s)) return std::format("{} | channel {} (shade {}) | not wired (place it beside a Trace to bind)", d.name, ch, sh);
-      return std::format("{} | channel {} (shade {}) on {} | trigger from {} | data from {} | holds {} | out front ({})", d.name, ch, sh,
+      const std::string ch = sh == 1 ? std::string("1-2") : litholattice::format("{}-{}", lo, hi);
+      if (!wired(s)) return litholattice::format("{} | channel {} (shade {}) | not wired (place it beside a Trace to bind)", d.name, ch, sh);
+      return litholattice::format("{} | channel {} (shade {}) on {} | trigger from {} | data from {} | holds {} | out front ({})", d.name, ch, sh,
                          (stAux(s) & 4) ? "blue" : "red", facingName((stFacing(s) + 2) & 3), facingName((stFacing(s) + 3) & 3),
                          shownLevel(s), facingName(stFacing(s)));
     }
     // 8-bit Trace: the setting 0..64 and the level it catches (setting x4); off, the two are the same number.
-    const std::string catches = kSignalU8 ? std::format("{} (level {})", setting(s), matchLevel(s)) : std::format("{}", setting(s));
-    if (!wired(s)) return std::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, catches);
+    const std::string catches = kSignalU8 ? litholattice::format("{} (level {})", setting(s), matchLevel(s)) : litholattice::format("{}", setting(s));
+    if (!wired(s)) return litholattice::format("{} | catches {} | not wired (place it beside a Trace to bind, sneak+use to set)", d.name, catches);
     static constexpr const char* kOut[3] = {"centre", "left", "right"};
-    return std::format("{} | catches {} on {} | in from {} | out {} ({})", d.name, catches, (stAux(s) & 4) ? "blue" : "red",
+    return litholattice::format("{} | catches {} on {} | in from {} | out {} ({})", d.name, catches, (stAux(s) & 4) ? "blue" : "red",
                        facingName((stFacing(s) + 2) & 3), kOut[stAux(s) & 3], facingName(outDir(s)));
   }
 };
@@ -560,8 +560,8 @@ class cSignalTransmittor final : public cCompBehavior {
     return st;
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    if (!wired(s)) return std::format("{} | not wired (place it beside a Trace to bind)", d.name);
-    return std::format("{} | {} | {}", d.name, (stAux(s) & 4) ? "blue" : "red",
+    if (!wired(s)) return litholattice::format("{} | not wired (place it beside a Trace to bind)", d.name);
+    return litholattice::format("{} | {} | {}", d.name, (stAux(s) & 4) ? "blue" : "red",
                        stOn(s) ? "broadcasting" : "idle");
   }
 };
@@ -585,7 +585,7 @@ class cSignalReceivor final : public cCompBehavior {
     return st;
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {}", d.name, stOn(s) ? "receiving" : "idle");
+    return litholattice::format("{} | {}", d.name, stOn(s) ? "receiving" : "idle");
   }
 };
 
@@ -609,7 +609,7 @@ class cDish final : public cCompBehavior {
     return st;
   }
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {}", d.name, stOn(s) ? "receiving" : "listening");
+    return litholattice::format("{} | {}", d.name, stOn(s) ? "receiving" : "listening");
   }
 };
 
@@ -634,7 +634,7 @@ class cOverclockor final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState /*s*/) const override {
     // Note: describe() can't see memory; the game HUD shows the jam state separately.
-    return std::format("{} | use: install/remove jammer item, sneak+use: jam channel", d.name);
+    return litholattice::format("{} | use: install/remove jammer item, sneak+use: jam channel", d.name);
   }
 };
 
@@ -669,7 +669,7 @@ class cPortor final : public cCompBehavior {
   std::string describe(const BlockDef& d, CellState s) const override {
     const bool isOutput = (stAux(s) & 1) != 0;
     const bool blue = (stAux(s) & 4) != 0;
-    return std::format("{} | {} | {} | use: toggle in/out", d.name,
+    return litholattice::format("{} | {} | {} | use: toggle in/out", d.name,
                        isOutput ? "output" : "input", blue ? "blue" : "red");
   }
 };
@@ -723,7 +723,7 @@ class cFusor final : public cCompBehavior {
   }
   std::string describe(const BlockDef& d, CellState s) const override {
     const bool tripped = (stAux(s) & 1) != 0;
-    return std::format("{} | trips at {} | {} | use: reset, sneak+use: set threshold",
+    return litholattice::format("{} | trips at {} | {} | use: reset, sneak+use: set threshold",
                        d.name, thresholdLevel(s),
                        tripped ? "TRIPPED" : "ok");
   }

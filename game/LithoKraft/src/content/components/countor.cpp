@@ -1,7 +1,7 @@
 // Countor (2026-12-02). See countor.h.
 #include "countor.h"
 #include "pin_bands.h"
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -49,7 +49,7 @@ std::optional<CellState> cCountor::useAlt(CellState st, ComponentMemory&) const 
 }
 
 std::string cCountor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | {} {} | out {} | facing {}", d.name, countDown(s) ? "down" : "up",
+  return litholattice::format("{} | {} {} | out {} | facing {}", d.name, countDown(s) ? "down" : "up",
                      clampMode(s) ? "clamp" : "wrap", stValue(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

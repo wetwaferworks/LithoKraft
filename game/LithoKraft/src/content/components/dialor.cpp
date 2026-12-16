@@ -1,6 +1,6 @@
 // Dialor (JD 2026-11-11): independent 6-bit source. See dialor.h.
 #include "dialor.h"
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -41,10 +41,10 @@ std::optional<CellState> cDialor::useAlt(CellState st, ComponentMemory&) const {
 std::string cDialor::describe(const BlockDef& d, CellState s) const {
   const int dial = clampDial(stValue(s));
   if (stAux(s) & kAuxInhibited)
-    return std::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
-  if (dial == 0) return std::format("{} | dial 0 | no signal | facing {}", d.name, facingName(stFacing(s)));
+    return litholattice::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
+  if (dial == 0) return litholattice::format("{} | dial 0 | no signal | facing {}", d.name, facingName(stFacing(s)));
   if (stOn(s))
-    return std::format("{} | dial {} | out {} | facing {}", d.name, dial, lkSetPointLevel(dial), facingName(stFacing(s)));
-  return std::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
+    return litholattice::format("{} | dial {} | out {} | facing {}", d.name, dial, lkSetPointLevel(dial), facingName(stFacing(s)));
+  return litholattice::format("{} | dial {} | inhibited | facing {}", d.name, dial, facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

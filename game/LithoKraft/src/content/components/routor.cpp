@@ -2,7 +2,7 @@
 #include "routor.h"
 #include "pin_bands.h"
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -71,6 +71,6 @@ std::optional<CellState> cRoutor::useAlt(CellState st, ComponentMemory& m) const
 std::string cRoutor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"mode 1: back -> left, right -> front", "mode 2: back -> right, left -> front",
                                             "mode 3: back -> front, left <-> right"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

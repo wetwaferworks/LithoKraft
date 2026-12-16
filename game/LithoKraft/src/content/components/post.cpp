@@ -1,6 +1,6 @@
 // 2026-10-25 (JD, Posts): readout behaviours for the Standing and Wall Posts (the text itself is
 // cell text, edited through kCmdPostEdit; see lithokraft/content/post.h).
-#include <format>
+#include "litholattice/core/format.h"
 #include "components.h"
 #include "lithokraft/content/post.h"
 
@@ -12,7 +12,7 @@ constexpr const char* kOctant[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 class cStandingPost final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {} | facing {} | right-click to write", d.name, post::isUpper(s) ? "panel" : "stand",
+    return litholattice::format("{} | {} | facing {} | right-click to write", d.name, post::isUpper(s) ? "panel" : "stand",
                        kOctant[stFacing8(s) & 7]);
   }
 };
@@ -20,7 +20,7 @@ class cStandingPost final : public cBlockBehavior {
 class cWallPost final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | facing {} | right-click to write", d.name, facingName(stFacing(s)));
+    return litholattice::format("{} | facing {} | right-click to write", d.name, facingName(stFacing(s)));
   }
 };
 

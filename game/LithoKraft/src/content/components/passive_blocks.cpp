@@ -1,5 +1,5 @@
 // Readout-only behaviours for blocks driven directly by the signal propagation (signal.cpp).
-#include <format>
+#include "litholattice/core/format.h"
 #include "components.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: lkLampLevel
@@ -11,7 +11,7 @@ namespace {
 class cWire final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | strength {}", d.name, shownLevel(s));
+    return litholattice::format("{} | strength {}", d.name, shownLevel(s));
   }
   /// 2026-11-05 (JD): Trace colour property (same path LEDs use via cTorch).
   int colour(const BlockDef& def) const override { return int(def.channel); }
@@ -21,7 +21,7 @@ class cWire final : public cBlockBehavior {
 class cOnOff final : public cBlockBehavior {
  public:
   std::string describe(const BlockDef& d, CellState s) const override {
-    return std::format("{} | {}", d.name, (s & 1) ? "ON" : "off");
+    return litholattice::format("{} | {}", d.name, (s & 1) ? "ON" : "off");
   }
 };
 
@@ -30,11 +30,11 @@ class cColorLamp final : public cBlockBehavior {
   std::string describe(const BlockDef& d, CellState s) const override {
     const int v = lkLampLevel(s);  // 8-bit Trace: the real 0..255 level; off: the 0..64 value
     if (isWideLampTier(d.tier)) {  // 2026-12-04 (JD): direct LUT index, no wrap
-      if (!v) return std::format("{} | {} colours | off", d.name, lampColours(d.tier));
-      return std::format("{} | {} colours | strength {} -> colour {}", d.name, lampColours(d.tier), v, wideLampIndex(d.tier, v));
+      if (!v) return litholattice::format("{} | {} colours | off", d.name, lampColours(d.tier));
+      return litholattice::format("{} | {} colours | strength {} -> colour {}", d.name, lampColours(d.tier), v, wideLampIndex(d.tier, v));
     }
-    if (!v) return std::format("{} | tier {} | off", d.name, d.tier);
-    return std::format("{} | tier {} (wrap) | strength {} -> colour {}", d.name, d.tier, v, colorLampIndex(stValue(s), d.tier));
+    if (!v) return litholattice::format("{} | tier {} | off", d.name, d.tier);
+    return litholattice::format("{} | tier {} (wrap) | strength {} -> colour {}", d.name, d.tier, v, colorLampIndex(stValue(s), d.tier));
   }
 };
 

@@ -1,6 +1,6 @@
 // Watchor (JD 2026-11-12, B9). See watchor.h.
 #include "watchor.h"
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
 namespace {
@@ -46,6 +46,6 @@ int cWatchor::emitToward(int dir, CellState st, const ComponentMemory& m) const 
 }
 
 std::string cWatchor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | {} | facing {}", d.name, stOn(s) ? "out 64" : "watching", facingName(stFacing(s)));
+  return litholattice::format("{} | {} | facing {}", d.name, stOn(s) ? "out 64" : "watching", facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components
