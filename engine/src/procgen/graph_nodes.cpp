@@ -8,7 +8,7 @@
 namespace litholattice::procgen::detail {
 namespace {
 
-using Inputs = std::span<const std::span<const float>>;
+using Inputs = View<const View<const float>>;
 
 // ---- parameter helpers (values were type-checked loosely; wrong types fall back or fail here)
 
@@ -29,14 +29,14 @@ bool readVec3(const Json& params, const char* key, std::array<float, 3>& out, st
 
 int axisIndex(std::string_view s) { return s == "x" ? 0 : s == "y" ? 1 : s == "z" ? 2 : -1; }
 
-std::span<const float> axisOf(const PointsView& p, int axis) { return axis == 0 ? p.x : axis == 1 ? p.y : p.z; }
+View<const float> axisOf(const PointsView& p, int axis) { return axis == 0 ? p.x : axis == 1 ? p.y : p.z; }
 
 // ---- leaf nodes
 
 class cConstantNode final : public cNode {
  public:
   explicit cConstantNode(float v) : v_(v) {}
-  void eval(const PointsView&, Inputs, std::span<float> out) const override { std::fill(out.begin(), out.end(), v_); }
+  void eval(const PointsView&, Inputs, View<float> out) const override { std::fill(out.begin(), out.end(), v_); }
 
  private:
   float v_;
@@ -45,7 +45,7 @@ class cConstantNode final : public cNode {
 class cCoordinateNode final : public cNode {
  public:
   explicit cCoordinateNode(int axis) : axis_(axis) {}
-  void eval(const PointsView& p, Inputs, std::span<float> out) const override {
+  void eval(const PointsView& p, Inputs, View<float> out) const override {
     const auto a = axisOf(p, axis_);
     std::copy(a.begin(), a.end(), out.begin());
   }
@@ -58,7 +58,7 @@ class cWaveNode final : public cNode {
  public:
   cWaveNode(std::array<float, 3> dir, float freq, float amp, float phase, bool cosine)
       : dir_(dir), freq_(freq), amp_(amp), phase_(phase), cosine_(cosine) {}
-  void eval(const PointsView& p, Inputs, std::span<float> out) const override {
+  void eval(const PointsView& p, Inputs, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) {
       const double t = double(freq_) * (double(dir_[0]) * p.x[i] + double(dir_[1]) * p.y[i] + double(dir_[2]) * p.z[i]) + phase_;
       out[i] = float(amp_ * (cosine_ ? std::cos(t) : std::sin(t)));
@@ -77,10 +77,10 @@ class cNoiseNode final : public cNode {
   cNoiseNode(std::shared_ptr<const INoise> noise, int dims, std::array<float, 3> freq, std::array<float, 3> offset, float w)
       : noise_(std::move(noise)), dims_(dims), freq_(freq), offset_(offset), w_(w) {}
 
-  void eval(const PointsView& p, Inputs, std::span<float> out) const override {
+  void eval(const PointsView& p, Inputs, View<float> out) const override {
     const size_t n = out.size();
     std::vector<float> buf(n * 4);
-    const std::span<float> a(buf.data(), n), b(buf.data() + n, n), c(buf.data() + 2 * n, n), d(buf.data() + 3 * n, n);
+    const View<float> a(buf.data(), n), b(buf.data() + n, n), c(buf.data() + 2 * n, n), d(buf.data() + 3 * n, n);
     for (size_t i = 0; i < n; ++i) {
       a[i] = p.x[i] * freq_[0] + offset_[0];
       b[i] = p.y[i] * freq_[1] + offset_[1];
@@ -89,7 +89,7 @@ class cNoiseNode final : public cNode {
     }
     PointsView q;
     if (dims_ == 2) q = {a, c, {}, {}};
-    else q = {a, b, c, dims_ == 4 ? std::span<const float>(d) : std::span<const float>()};
+    else q = {a, b, c, dims_ == 4 ? View<const float>(d) : View<const float>()};
     noise_->sampleBatch(dims_, q, out);
   }
 
@@ -107,7 +107,7 @@ enum class Combine { Add, Multiply, Min, Max };
 class cCombineNode final : public cNode {
  public:
   explicit cCombineNode(Combine op) : op_(op) {}
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     std::copy(in[0].begin(), in[0].end(), out.begin());
     for (size_t k = 1; k < in.size(); ++k)
       for (size_t i = 0; i < out.size(); ++i) {
@@ -130,7 +130,7 @@ template <typename F>
 class cMapNode final : public cNode {
  public:
   explicit cMapNode(F f) : f_(std::move(f)) {}
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) out[i] = f_(in[0][i]);
   }
 
@@ -194,7 +194,7 @@ inline float smoothstep01(float t) { return t * t * (3.f - 2.f * t); }
 class cSelectNode final : public cNode {
  public:
   cSelectNode(float threshold, float falloff) : threshold_(threshold), falloff_(falloff) {}
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) {
       const float c = in[0][i], a = in[1][i], b = in[2][i];
       if (falloff_ <= 0.f) {
@@ -212,7 +212,7 @@ class cSelectNode final : public cNode {
 
 class cBlendNode final : public cNode {
  public:
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) out[i] = in[0][i] + (in[1][i] - in[0][i]) * std::clamp(in[2][i], 0.f, 1.f);
   }
 };
@@ -226,7 +226,7 @@ class cMountainRangeNode final : public cNode {
  public:
   cMountainRangeNode(float amplitude, float power, float maskLo, float maskHi)
       : amp_(amplitude), power_(power), lo_(maskLo), hi_(maskHi) {}
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) {
       const float r = std::max(in[0][i], 0.f);
       const float t = std::clamp((in[1][i] - lo_) / (hi_ - lo_), 0.f, 1.f);
@@ -245,7 +245,7 @@ class cPeakNode final : public cNode {
  public:
   cPeakNode(float amplitude, float radius, float sharpness)
       : amp_(amplitude), radius_(radius), sharp_(sharpness) {}
-  void eval(const PointsView&, Inputs in, std::span<float> out) const override {
+  void eval(const PointsView&, Inputs in, View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) {
       const float t = std::clamp(1.f - in[0][i] / radius_, 0.f, 1.f);
       out[i] = amp_ * std::pow(t, sharp_);

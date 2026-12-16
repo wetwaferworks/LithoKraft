@@ -55,7 +55,7 @@ rotations per instance), not from hidden jitter.
 ## 4. Eval semantics
 
 Signature (existing pattern): `void eval(const PointsView& points,
-std::span<const std::span<const float>> inputs, std::span<float> out) const`.
+View<const View<const float>> inputs, View<float> out) const`.
 
 Per point `p` (structure-of-arrays, like every other node):
 

@@ -4,7 +4,7 @@
 
 namespace litholattice::procgen {
 
-void INoise::sampleBatch(int dims, const PointsView& p, std::span<float> out) const {
+void INoise::sampleBatch(int dims, const PointsView& p, View<float> out) const {
   const size_t n = std::min(p.size(), out.size());
   switch (dims) {
     case 2: for (size_t i = 0; i < n; ++i) out[i] = sample2(p.x[i], p.y[i]); break;

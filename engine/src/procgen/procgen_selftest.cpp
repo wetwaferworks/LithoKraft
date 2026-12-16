@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
-#include <numbers>
+#include "litholattice/core/constants.h"
 #include <set>
 #include <string>
 #include <tuple>
@@ -1735,7 +1735,7 @@ std::unique_ptr<const cGenPipeline> makeCarverPipeline(uint64_t dimSeed,
   return b.build();
 }
 
-constexpr float kCavePi = std::numbers::pi_v<float>;
+constexpr float kCavePi = constants::pi_v<float>;
 
 /// Independent replica of cWormCaveCarver for one source chunk: the exact carved cells in the
 /// target chunk (chunk-local coords). Mirrors the seeded stream consumption exactly, so any
@@ -3004,7 +3004,7 @@ void riverChecks(Checker& check) {
         pts.insert(pts.end(), p.begin(), p.end());
       }
     const float w2 = (s.width + 0.5f) * (s.width + 0.5f);
-    const float pi = std::numbers::pi_v<float>;
+    const float pi = constants::pi_v<float>;
     bool exact = true;
     int carvedCols = 0, borderCarved = 0;
     for (int cz = 0; cz < 3; ++cz)
