@@ -1,7 +1,7 @@
 #include <chrono>
 #include <unordered_set>
 #include <deque>
-#include <format>
+#include "litholattice/core/format.h"
 #include <vector>
 #include "lithokraft/content/randor_rng.h"  // 2026-10-31 (JD): Randor
 #include "lithokraft/content/signal.h"
@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <climits>
 #include "litholattice/core/log.h"
+#include "litholattice/core/erase.h"  // nostd stage 2: house eraseIf for the std::erase_if sites below
 #include "litholattice/core/threading.h"  // PlayK: cJobPool component shards
 #include "litholattice/storage/storage.h"
 #include "litholattice/sim/det_sched.h"
@@ -287,9 +288,9 @@ void cSignalSim::unscanColumn(int cx, int cz) {
     if (keyInColumn(it->first, cx, cz)) { it = comps_.erase(it); ++compsGen_; mountFlipOk_ = false; }
     else ++it;
   }
-  std::erase_if(mountPowered_, [&](const auto& e) { return keyInColumn(e.first, cx, cz); });  // rebuilt per tick anyway; drop now
+  litholattice::eraseIf(mountPowered_, [&](const auto& e) { return keyInColumn(e.first, cx, cz); });  // rebuilt per tick anyway; drop now
   mountFlipOk_ = false;
-  std::erase_if(softPowered_, [&](const auto& e) { return keyInColumn(e.first, cx, cz); });   // PlayL: no soft level for gone cells
+  litholattice::eraseIf(softPowered_, [&](const auto& e) { return keyInColumn(e.first, cx, cz); });   // PlayL: no soft level for gone cells
   // Per-tick scratch naming this column must not survive into the next
   // tick (the sim is stopped for eviction, so clearing is safe): pending
   // lamp recomputes and changed-source marks for cells that are gone.
@@ -300,9 +301,9 @@ void cSignalSim::unscanColumn(int cx, int cz) {
     dirtyLampKeys_.swap(kept);
     for (int64_t dk : dirtyLampKeys_) dirtyLampStamp_[dk] = dirtyLampEpoch_;
   }
-  std::erase_if(extraLamps_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
-  std::erase_if(changedSrc_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
-  std::erase_if(softChanged_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
+  litholattice::eraseIf(extraLamps_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
+  litholattice::eraseIf(changedSrc_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
+  litholattice::eraseIf(softChanged_, [&](int64_t k) { return keyInColumn(k, cx, cz); });
   if (!relevant) return;
   if (!relinkNets_ || (ownCells && !edgeDrop)) topoDirty_ = true;  // LL_SIGNAL_RELINK: a border-only evict keeps the flood
   srcReach_.clear(); netReach_.clear();  // PlayK: inverse reach dies with the nets
@@ -374,8 +375,8 @@ bool cSignalSim::edgeSplit(ChunkMap& w) {
   for (size_t i = 0; i < nets_.size(); ++i) {
     if (isAff[i]) continue;
     Net n{std::move(nets_[i]), std::move(netLamps_[i]), std::move(netComps_[i])};
-    std::erase_if(n.lamps, [&](int64_t k) { return !lamps_.contains(k); });
-    std::erase_if(n.comps, [&](int64_t k) { return !comps_.contains(k); });
+    litholattice::eraseIf(n.lamps, [&](int64_t k) { return !lamps_.contains(k); });
+    litholattice::eraseIf(n.comps, [&](int64_t k) { return !comps_.contains(k); });
     all.push_back(std::move(n));
   }
   std::unordered_set<int64_t> seen;
@@ -851,17 +852,17 @@ std::string cSignalSim::inspect(const ChunkMap& w, int x, int y, int z) const {
   const BlockId b = w.get(x, y, z);
   const CellState s = w.getState(x, y, z);
   const BlockDef d = blockRegistry().def(b);
-  std::string r = std::format("#{} @{},{},{} state 0x{:04x} [value {} facing {} aux {} on {}]", b, x, y, z, s, stValue(s), kDir[stFacing(s)],
+  std::string r = litholattice::format("#{} @{},{},{} state 0x{:04x} [value {} facing {} aux {} on {}]", b, x, y, z, s, stValue(s), kDir[stFacing(s)],
                               stAux(s), stOn(s) ? 1 : 0);
   const int64_t k = packPos(x, y, z);
   if (d.role == SimRole::Wire) {
-    r += std::format(" | {} Trace{}", d.channel == 2 ? "blue" : "red", isVia(b) ? " (via)" : "");
-    if (const auto it = wireNet_.find(k); it != wireNet_.end()) r += std::format(" net {}", it->second);
+    r += litholattice::format(" | {} Trace{}", d.channel == 2 ? "blue" : "red", isVia(b) ? " (via)" : "");
+    if (const auto it = wireNet_.find(k); it != wireNet_.end()) r += litholattice::format(" net {}", it->second);
     else r += " (no net yet)";
   }
   if (const auto it = comps_.find(k); it != comps_.end()) {
     const ComponentMemory& m = it->second.mem;
-    r += std::format(" | out {}{} out2 {} | edges in {} side {} clk {} | hist 0x{:02x} timer {} histHi 0x{:04x}", m.out, m.pulse ? " (pulse)" : "", m.out2,
+    r += litholattice::format(" | out {}{} out2 {} | edges in {} side {} clk {} | hist 0x{:02x} timer {} histHi 0x{:04x}", m.out, m.pulse ? " (pulse)" : "", m.out2,
                      m.prevIn, m.prevSide, m.prevClk, m.history, m.timer, m.historyHi);
   }
   return r;
