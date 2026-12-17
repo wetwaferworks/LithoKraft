@@ -2,6 +2,12 @@
 # builds use the scripts/ copied next to the exe. --scripts source|exe|<dir> overrides at run time.
 option(LITHOKRAFT_DEV_BUILD "Scripts (and the F10 editor) use the source tree's scripts/" ON)
 add_executable(lithokraft main.cpp BenchSampleGate.cpp scripts_dir.cpp selftest.cpp perf_headless.cpp noise_preview.cpp handshake_test.cpp control_latency.cpp control_stream_test.cpp demo_record_test.cpp)
+# 2026-12-17 (JD, web demo ruling): the demo's default launch world is AC Flat (the LK_DEMO_WORLDS
+# guard in main.cpp). The option itself is declared in ../game/CMakeLists.txt; lithokraft_single
+# copies this target's compile definitions, so the single-thread wasm build gets it too.
+if(LITHOKRAFT_DEMO_WORLDS)
+  target_compile_definitions(lithokraft PRIVATE LK_DEMO_WORLDS=1)
+endif()
 # Exe icon (Windows): lithokraft.rc embeds LithoKraft/assets/icons/lithokraft.ico.
 set(LITHOKRAFT_ICO ${LithoKraft_SOURCE_DIR}/assets/icons/lithokraft.ico)
 if(WIN32 AND EXISTS ${LITHOKRAFT_ICO})

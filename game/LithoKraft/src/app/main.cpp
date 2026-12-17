@@ -1471,6 +1471,17 @@ int main(int argc, char** argv) {
                    [] { const char* e = std::getenv("LL_BOOT_SCREEN"); return !(e && e[0] == '0'); }();
   const ScriptsDirChoice scripts = findScriptsDir(argv[0], scriptsMode);
   cfg.scriptsDir = scripts.dir;
+#if defined(LK_DEMO_WORLDS)
+  // 2026-12-17 (JD, web demo ruling): AC Flat is the demo's default world. An interactive demo
+  // launch that asked for no world of its own (the published page passes no args) boots AC Flat
+  // instead of the Default world; the ac-flat save block below gives it saves/ac-flat, exactly
+  // like --ac-flat. An explicit world flag still wins, and benches / harness runs are unchanged.
+  // Native and bench builds never define LK_DEMO_WORLDS: this block compiles out entirely.
+  if (cfg.benchScene == "default" && benchSeconds <= 0 && !runHandshakeTest) {
+    cfg.benchScene = "acflat";
+    cfg.dimension = "acflat";
+  }
+#endif
   // Saves: <data root>/saves/world by default; --bench never loads or saves (repeatable runs).
 #ifdef LK_PLAYTEST_SPAWN
   // 2026-10-24 (JD): playtest builds (-DLK_PLAYTEST_SPAWN=ON) start in the test area when no
