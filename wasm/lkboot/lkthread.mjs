@@ -174,8 +174,15 @@ export async function runKraftSingle(d, post) {
   let last = 0;
   const tick = async () => {
     const t1 = performance.now();
-    try { if (!host.frame()) { await persist(true); report({ loopCancelled: true }); return; } }
-    catch (e) { errors.push('frame threw: ' + (e && e.stack || e)); report({ frameThrew: true }); return; }
+    // Every way out of host.frame() ends the loop: a false return, and any throw
+    // (the engine's std::exit arrives here as a thrown LkExit). The forced flush
+    // therefore runs on both paths, before the report, so the engine's exit save
+    // and the config write from the same shutdown reach OPFS instead of dying in
+    // the write-back cache. A throw is still recorded and reported as frameThrew.
+    let ended = null;
+    try { if (!host.frame()) ended = { loopCancelled: true }; }
+    catch (e) { errors.push('frame threw: ' + (e && e.stack || e)); ended = { frameThrew: true }; }
+    if (ended) { await persist(true); report(ended); return; }
     const t2 = performance.now();
     ft.note(t1, t2, t0);
     persist(false); // throttled, not awaited
