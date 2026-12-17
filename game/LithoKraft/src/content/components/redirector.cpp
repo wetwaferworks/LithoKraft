@@ -1,7 +1,7 @@
 // 2026-11-04 (JD t4302u): Redirector. See redirector.h.
 #include "redirector.h"
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -20,6 +20,6 @@ std::optional<CellState> cRedirectorSelect::use(CellState st, ComponentMemory&) 
 std::optional<CellState> cRedirectorSelect::useAlt(CellState st, ComponentMemory& m) const { return use(st, m); }
 std::string cRedirectorSelect::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"back", "left", "right"};
-  return std::format("{} | input {} -> front | out {} | facing {}", d.name, kNames[selected(s)], shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | input {} -> front | out {} | facing {}", d.name, kNames[selected(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

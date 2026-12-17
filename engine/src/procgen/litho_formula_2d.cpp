@@ -130,6 +130,11 @@ std::optional<litholattice::Image> lithoTexture2D(const LithoParams& p, const Li
                                                   std::string* err) {
   const std::string svg = lithoSvg2D(p, style, segments);
   const auto* bytes = reinterpret_cast<const uint8_t*>(svg.data());
+  // NOSTD SEAM (stage 1): the one std::span left in procgen. Image::decodeSvg
+  // is the assets module's API and assets is a later conversion stage; the
+  // span is constructed here, at the boundary, from the same pointer+size a
+  // View would carry. The seam closes when assets converts
+  // (docs/NOSTD-CENSUS-2026-12-15.md section 6).
   return litholattice::Image::decodeSvg(std::span<const uint8_t>(bytes, svg.size()), width, height,
                                          err);
 }
@@ -165,7 +170,7 @@ constexpr LithoPreset2D kPresets[] = {
 
 }  // namespace
 
-std::span<const LithoPreset2D> lithoPresets2D() { return kPresets; }
+View<const LithoPreset2D> lithoPresets2D() { return kPresets; }
 
 const LithoParams* lithoPreset2D(std::string_view name) {
   for (const LithoPreset2D& preset : kPresets)

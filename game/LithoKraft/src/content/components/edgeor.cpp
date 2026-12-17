@@ -1,7 +1,7 @@
 // Edgeor (2026-12-02). See edgeor.h.
 #include "edgeor.h"
 #include "pin_bands.h"
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -27,6 +27,6 @@ std::optional<CellState> cEdgeor::use(CellState st, ComponentMemory&) const {
 }
 std::string cEdgeor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[3] = {"Rising", "Falling", "Both"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | {} | out {} | facing {}", d.name, kNames[mode(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

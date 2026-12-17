@@ -12,7 +12,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
-#include <span>
+#include "litholattice/core/view.h"
 #include <string>
 #include <string_view>
 #include <utility>
@@ -98,7 +98,7 @@ class cNoiseGraph {
   uint64_t seed() const { return seed_; }
 
   /// out[i] = output value at the context's bound point i. out.size() == points().size().
-  void evaluate(int output, GraphContext& ctx, std::span<float> out) const;
+  void evaluate(int output, GraphContext& ctx, View<float> out) const;
   /// One point (convenience for tools; batch evaluation is much cheaper per point).
   float evaluateAt(int output, float x, float y, float z) const;
 

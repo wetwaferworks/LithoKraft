@@ -281,7 +281,7 @@ const std::vector<float>& cNoiseGraph::evalNode(size_t node, GraphContext& ctx) 
     }
     std::copy(c.values.begin(), c.values.end(), out.begin());
   } else {
-    std::vector<std::span<const float>> inputs;
+    std::vector<View<const float>> inputs;
     inputs.reserve(e.inputs.size());
     for (const size_t in : e.inputs) inputs.emplace_back(evalNode(in, ctx));
     e.node->eval(ctx.points_, inputs, out);
@@ -290,7 +290,7 @@ const std::vector<float>& cNoiseGraph::evalNode(size_t node, GraphContext& ctx) 
   return out;
 }
 
-void cNoiseGraph::evaluate(int output, GraphContext& ctx, std::span<float> out) const {
+void cNoiseGraph::evaluate(int output, GraphContext& ctx, View<float> out) const {
   if (ctx.graph_ != this) {  // first use with this graph: size the scratch
     ctx.graph_ = this;
     ctx.values_.assign(impl_->entries.size(), {});

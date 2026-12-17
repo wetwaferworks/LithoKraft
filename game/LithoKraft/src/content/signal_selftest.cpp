@@ -30,7 +30,7 @@
 #include "litho_parity_selftest.h"  // 2026-12-02: compiled (LithoIR) path vs interpreter, same world
 #include "litholattice/sim/timing_handshake.h"  // 2026-12-02: worker-count hash identity
 #include <chrono>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/foliage.h"
 #include <string>
 #include <vector>
@@ -1388,7 +1388,7 @@ int runSignalSelfTest() {
     for (int sIdx = 0; sIdx < repeator::kSettings; ++sIdx) {
       const bool ok = allOk && lag[sIdx] - lag[1] == repeator::kDelays[sIdx] - 4;
       std::printf("  [info] repeator setting %d: delay %d ticks, lag %d\n", sIdx + 1, repeator::kDelays[sIdx], lag[sIdx]);
-      check(ok, std::format("REPEATOR {}-tick setting: output lags exactly {} ticks more than the 4-tick setting", repeator::kDelays[sIdx], repeator::kDelays[sIdx] - 4).c_str());
+      check(ok, litholattice::format("REPEATOR {}-tick setting: output lags exactly {} ticks more than the 4-tick setting", repeator::kDelays[sIdx], repeator::kDelays[sIdx] - 4).c_str());
     }
     // save compatibility: a PlayL-era new-encoding state (bit 15 clear, aux 0..3) keeps its exact delay
     bool compat = true;
@@ -2871,7 +2871,7 @@ int runSignalSelfTest() {
           worstRises = std::max(worstRises, rises);
           if (high != rises) ++badHigh;
           if (rises == 0) ++stopped;
-          if (hsLog.size() < 600 && (high != rises || rises > base)) hsLog += std::format(" [m{} p{} ph{}: rises {} high {}]", mode, pos, phase, rises, high);
+          if (hsLog.size() < 600 && (high != rises || rises > base)) hsLog += litholattice::format(" [m{} p{} ph{}: rises {} high {}]", mode, pos, phase, rises, high);
         }
     std::printf("  [info] HOTSWAP ring: %d cases, max rises/80t %d (unswapped %d), cases with non-1-tick pulses %d, stopped %d%s\n",
                 cases, worstRises, base, badHigh, stopped, hsLog.c_str());
@@ -2922,12 +2922,12 @@ int runSignalSelfTest() {
               const int v = stValue(viewState(w3, probeX, y, oz)) > 0;
               rises += v && !last; high += v; last = v;
             }
-            if (ev < 0) { if (rises != 4 || high != 4) { ++h2Bad; h2Log += std::format(" [base d{} s{}: rises {} high {}]", delay, solid, rises, high); } continue; }
+            if (ev < 0) { if (rises != 4 || high != 4) { ++h2Bad; h2Log += litholattice::format(" [base d{} s{}: rises {} high {}]", delay, solid, rises, high); } continue; }
             ++h2Cases;
             if (rises == 0) ++h2Stopped;
             if (rises > 4 || high != rises) {
               ++h2Bad;
-              if (h2Log.size() < 900) h2Log += std::format(" [d{} s{} ev{} ph{}: rises {} high {}]", delay, solid, ev, phase, rises, high);
+              if (h2Log.size() < 900) h2Log += litholattice::format(" [d{} s{} ev{} ph{}: rises {} high {}]", delay, solid, ev, phase, rises, high);
             }
           }
         }
@@ -2987,9 +2987,9 @@ int runSignalSelfTest() {
               int live = 0;
               for (int z = 0; z < 16; ++z) for (int x = 0; x < 16; ++x) live += stValue(viewState(w3, x, y, z)) > 0;
               if (live) bad = true;
-              ++f6Cases; if (bad) { ++f6Bad; if (f6Log.size() < 900) f6Log += std::format(" [d{} pos{} ph{}: rises {} high {} live {}]", delay, pos, phase, rises, high, live); }
+              ++f6Cases; if (bad) { ++f6Bad; if (f6Log.size() < 900) f6Log += litholattice::format(" [d{} pos{} ph{}: rises {} high {} live {}]", delay, pos, phase, rises, high, live); }
             } else {
-              ++e5Cases; if (bad) { ++e5Bad; if (e5Log.size() < 900) e5Log += std::format(" [d{} ph{}: rises {} high {}]", delay, phase, rises, high); }
+              ++e5Cases; if (bad) { ++e5Bad; if (e5Log.size() < 900) e5Log += litholattice::format(" [d{} ph{}: rises {} high {}]", delay, phase, rises, high); }
             }
           }
         }

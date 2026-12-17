@@ -1,7 +1,7 @@
 // Pushor (JD 2026-11-12, B9). See pushor.h.
 #include "pushor.h"
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 namespace lithokraft::components {
 ComponentStep cPushor::tick(const ComponentInputs& in, CellState st, ComponentMemory&) const {
@@ -17,6 +17,6 @@ ComponentStep cPushor::tick(const ComponentInputs& in, CellState st, ComponentMe
 
 std::string cPushor::describe(const BlockDef& d, CellState s) const {
   const char* p = !stOn(s) ? "unpowered" : (stAux(s) & kPushorAuxHard) ? "hard powered" : "powered";
-  return std::format("{} | {} | push distance OPEN | facing {}", d.name, p, facingName(stFacing(s)));
+  return litholattice::format("{} | {} | push distance OPEN | facing {}", d.name, p, facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

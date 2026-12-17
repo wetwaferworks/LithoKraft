@@ -1,7 +1,7 @@
 // Dividor (JD 2026-11-05): signal halver. See dividor.h.
 #include "dividor.h"
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -12,6 +12,6 @@ ComponentStep cDividor::tick(const ComponentInputs& in, CellState st, ComponentM
   return lkLevelStep({out, 0, makeState(out, f, 0, out > 0)}, out);
 }
 std::string cDividor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | out {} (back / 2, rounded down) | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | out {} (back / 2, rounded down) | facing {}", d.name, shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

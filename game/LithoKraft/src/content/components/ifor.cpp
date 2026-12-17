@@ -1,7 +1,7 @@
 // If-Or (2026-12-02). See ifor.h.
 #include "ifor.h"
 #include "pin_bands.h"
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 namespace lithokraft::components {
@@ -41,6 +41,6 @@ std::optional<CellState> cIfOr::use(CellState st, ComponentMemory&) const {
 
 std::string cIfOr::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kNames[6] = {"==", "!=", ">", ">=", "<", "<="};
-  return std::format("{} | static {} | out {} | facing {}", d.name, kNames[staticOp(s)], shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | static {} | out {} | facing {}", d.name, kNames[staticOp(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components

@@ -24,7 +24,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <span>
+#include "litholattice/core/view.h"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -83,7 +83,7 @@ struct LithoPreset2D {
 
 /// The named 2D presets (circle, square, diamond, star5, flower, gear,
 /// leaf, blob). Stable storage: pointers into this table never dangle.
-std::span<const LithoPreset2D> lithoPresets2D();
+View<const LithoPreset2D> lithoPresets2D();
 
 /// Find a preset's params by name; nullptr when unknown (same
 /// find-or-null convention as IStat::statDef / IVitals::vitalDef).

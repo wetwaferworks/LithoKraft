@@ -108,8 +108,8 @@ class cLithoformNode final : public cNode {
         unrot_(unrot),
         center_(center) {}
 
-  void eval(const PointsView& p, std::span<const std::span<const float>> /*inputs*/,
-            std::span<float> out) const override {
+  void eval(const PointsView& p, View<const View<const float>> /*inputs*/,
+            View<float> out) const override {
     for (size_t i = 0; i < out.size(); ++i) {
       const double dx = double(p.x[i]) - center_[0];
       const double dy = double(p.y[i]) - center_[1];

@@ -11,7 +11,7 @@
 // so the result is continuous. Simplex-noise patents (US 6,867,776) expired in 2022; the 3D
 // BCC lattice avoids them regardless.
 #include <array>
-#include <numbers>
+#include "litholattice/core/constants.h"
 #include "noise_impl.h"
 
 namespace litholattice::procgen::detail {
@@ -31,7 +31,7 @@ const std::array<Grad2, 24>& gradients2() {
   static const std::array<Grad2, 24> g = [] {
     std::array<Grad2, 24> a{};
     for (size_t i = 0; i < a.size(); ++i) {
-      const double t = (double(i) + 0.5) * 2.0 * std::numbers::pi / double(a.size());
+      const double t = (double(i) + 0.5) * 2.0 * constants::pi / double(a.size());
       a[i] = {float(std::cos(t)), float(std::sin(t))};
     }
     return a;

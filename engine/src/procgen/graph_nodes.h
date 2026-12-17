@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
-#include <span>
+#include "litholattice/core/view.h"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,8 +15,8 @@ namespace litholattice::procgen::detail {
 class cNode {
  public:
   virtual ~cNode() = default;
-  virtual void eval(const PointsView& points, std::span<const std::span<const float>> inputs,
-                    std::span<float> out) const = 0;
+  virtual void eval(const PointsView& points, View<const View<const float>> inputs,
+                    View<float> out) const = 0;
 };
 
 /// cNode type description: input parameters (node references), plain parameters, factory.

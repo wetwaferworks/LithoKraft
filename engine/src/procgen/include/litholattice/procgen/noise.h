@@ -5,7 +5,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
-#include <span>
+#include "litholattice/core/view.h"
 #include <string>
 #include <string_view>
 #include <optional>
@@ -15,7 +15,7 @@ namespace litholattice::procgen {
 /// Positions as structure-of-arrays: x[i], y[i], z[i], w[i]. Axes a call does not use may be
 /// empty; used axes must all have the same size.
 struct PointsView {
-  std::span<const float> x, y, z, w;
+  View<const float> x, y, z, w;
   size_t size() const { return x.size(); }
 };
 
@@ -44,7 +44,7 @@ class INoise {
 
   /// out[i] = sample<dims>(points[i]) for dims 2 (x, y), 3 (x, y, z) or 4 (x, y, z, w).
   /// Scalar loop by default; a type may override it with a vectorized path.
-  virtual void sampleBatch(int dims, const PointsView& points, std::span<float> out) const;
+  virtual void sampleBatch(int dims, const PointsView& points, View<float> out) const;
 };
 
 enum class NoiseType { Perlin, OpenSimplex2F, OpenSimplex2S, Value, Cellular, White };

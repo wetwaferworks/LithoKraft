@@ -6,7 +6,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <numbers>
+#include "litholattice/core/constants.h"
 
 namespace litholattice::procgen {
 
@@ -340,7 +340,7 @@ void cWormCaveCarver::carve(StageContext& ctx) const {
                         float rMin, float rMax) {
     for (int step = 0; step < length; ++step) {
       const float t = float(step) / float(length);
-      const float r = rMin + (rMax - rMin) * std::sin(std::numbers::pi_v<float> * t);
+      const float r = rMin + (rMax - rMin) * std::sin(constants::pi_v<float> * t);
       carveSphere(px, py, pz, r);
       px += std::cos(yaw) * std::cos(pitch);
       pz += std::sin(yaw) * std::cos(pitch);
@@ -361,7 +361,7 @@ void cWormCaveCarver::carve(StageContext& ctx) const {
       if (!s_.density.empty() && probe_ &&
           rng.uniform() >= carveDensityAt(s_.density, probe_(int32_t(std::floor(px)), int32_t(std::floor(pz)))))
         continue;
-      float yaw = rng.range(0.f, 2.f * std::numbers::pi_v<float>), pitch = rng.range(-0.3f, 0.3f);
+      float yaw = rng.range(0.f, 2.f * constants::pi_v<float>), pitch = rng.range(-0.3f, 0.3f);
       const int length = rng.range(s_.minLength, s_.maxLength);
       Rng walkStart = rng;  // pre-walk state, so branches can rewind to the walk start
       Rng walkRng = rng;    // the walk draws on the copy; rng stays at the parameter position
@@ -455,7 +455,7 @@ void cRavineCarver::carve(StageContext& ctx) const {
                                                                                  int32_t(std::floor(oz))))
                              : s_.chance;
       if (rng.uniform() >= gate) continue;
-      float yaw = rng.range(0.f, 2.f * std::numbers::pi_v<float>);
+      float yaw = rng.range(0.f, 2.f * constants::pi_v<float>);
       const int length = rng.range(s_.minLength, s_.maxLength);
       const float width = rng.range(s_.minWidth, s_.maxWidth);
       const float depth = rng.range(s_.minDepth, s_.maxDepth);
@@ -463,7 +463,7 @@ void cRavineCarver::carve(StageContext& ctx) const {
       for (int step = 0; step < length; ++step) {
         // Pinched ends, deep middle: the gash swells out of the terrain and sinks back in.
         const float t = (float(step) + 0.5f) / float(length);
-        const float taper = std::sin(std::numbers::pi_v<float> * t);
+        const float taper = std::sin(constants::pi_v<float> * t);
         const float dirX = std::cos(yaw), dirZ = std::sin(yaw);
         carveStep(px, pz, dirX, dirZ, width * std::sqrt(taper), depth * taper);
         px += dirX;
@@ -1606,7 +1606,7 @@ std::vector<RiverPoint> cRiverCarver::traceRiver(const cNoiseGraph& graph, int h
   const uint8_t startBiome = probe ? probe(int32_t(sx), int32_t(sz)) : 0;
   if (rng.uniform() >= s.chance * s.density[startBiome]) return pts;
 
-  const float phase = rng.range(0.f, 2.f * std::numbers::pi_v<float>);
+  const float phase = rng.range(0.f, 2.f * constants::pi_v<float>);
   constexpr float kGradEps = 2.f;  // central-difference step for the routing gradient
   // Uphill deflection retries: straight, then +-30/60/90 degrees off the downhill heading.
   constexpr float kDeflect[7] = {0.f, 0.523599f, -0.523599f, 1.047198f, -1.047198f, 1.570796f, -1.570796f};
@@ -1683,7 +1683,7 @@ void cRiverCarver::carve(StageContext& ctx) const {
   // Carve: cosine cross-section (sloped banks), then water to freeboard below the routing
   // height. Water never rises above the column's pre-carve surface: it stays in the channel.
   const float w2 = (s_.width + 0.5f) * (s_.width + 0.5f);
-  const float pi = std::numbers::pi_v<float>;
+  const float pi = constants::pi_v<float>;
   for (int lz = 0; lz < n; ++lz)
     for (int lx = 0; lx < n; ++lx) {
       const float wx = x0 + float(lx) + 0.5f, wz = z0 + float(lz) + 0.5f;

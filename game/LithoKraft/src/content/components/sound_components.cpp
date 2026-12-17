@@ -1,5 +1,5 @@
 // Sound-making components.
-#include <format>
+#include "litholattice/core/format.h"
 #include "components.h"
 #include "lithokraft/content/music.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
@@ -21,9 +21,9 @@ class cToneBlock final : public cCompBehavior {
   int emitToward(int, CellState, const ComponentMemory&) const override { return 0; }
   std::string describe(const BlockDef& d, CellState s) const override {
     const int v = shownLevel(s);  // 8-bit Trace: the real 0..255 input level
-    if (!v) return std::format("{} | silent | facing {}", d.name, facingName(stFacing(s)));
+    if (!v) return litholattice::format("{} | silent | facing {}", d.name, facingName(stFacing(s)));
     const int note = noteForStrength(lkTonePitch(v));
-    return std::format("{} | s={} -> {} ({:.1f} Hz) | facing {}", d.name, v, noteName(note), noteFrequency(note),
+    return litholattice::format("{} | s={} -> {} ({:.1f} Hz) | facing {}", d.name, v, noteName(note), noteFrequency(note),
                        facingName(stFacing(s)));
   }
 };

@@ -1,7 +1,7 @@
 // Latchor (2026-10-31, JD; was cFastLatch in logic_components.cpp).
 #include "latchor.h"
 #include <cstdlib>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 
@@ -38,8 +38,8 @@ std::optional<CellState> cLatchor::useAlt(CellState st, ComponentMemory& /*m*/) 
   return encodeLatchor(configured(st) % kSetPointMax + 1, stFacing(st), stOn(st));
 }
 std::string cLatchor::describe(const BlockDef& d, CellState s) const {
-  return std::format("{} | {} | value {} | facing {} | sneak+use: set value", d.name, stOn(s) ? "ON" : "off",
-                     kSignalU8 ? std::format("{} (level {})", configured(s), lkSetPointLevel(configured(s))) : std::format("{}", configured(s)), facingName(stFacing(s)));
+  return litholattice::format("{} | {} | value {} | facing {} | sneak+use: set value", d.name, stOn(s) ? "ON" : "off",
+                     kSignalU8 ? litholattice::format("{} (level {})", configured(s), lkSetPointLevel(configured(s))) : litholattice::format("{}", configured(s)), facingName(stFacing(s)));
 }
 
 }  // namespace lithokraft::components

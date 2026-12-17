@@ -1,7 +1,7 @@
 // Bitor (JD 2026-11-12, B9). See bitor.h.
 #include "bitor.h"
 #include <algorithm>
-#include <format>
+#include "litholattice/core/format.h"
 #include "lithokraft/content/signal.h"
 #include "lithokraft/content/signal_plane.h"  // 8-bit Trace: component levels
 #include "pin_bands.h"  // 2026-12-02: Bitor control bands + NOR mask from kMaxSignal
@@ -57,6 +57,6 @@ ComponentStep cBitor::tick(const ComponentInputs& in, CellState st, ComponentMem
 
 std::string cBitor::describe(const BlockDef& d, CellState s) const {
   static constexpr const char* kOp[4] = {"AND", "OR", "XOR", "NOR"};
-  return std::format("{} | {} | out {} | facing {}", d.name, kOp[bitorOpOf(s)], shownLevel(s), facingName(stFacing(s)));
+  return litholattice::format("{} | {} | out {} | facing {}", d.name, kOp[bitorOpOf(s)], shownLevel(s), facingName(stFacing(s)));
 }
 }  // namespace lithokraft::components
