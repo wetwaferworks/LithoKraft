@@ -860,6 +860,14 @@ struct FrameCtx {
   Window* window = nullptr;
   IRenderer* renderer = nullptr;
   Display* display = nullptr;
+  // R1 (2026-12-17): borrowed by lkWorldRebuild, which runs from both main()'s
+  // loop and the web frame thunk; assigned with window/renderer/display below.
+  // The pointees are main()-frame objects that outlive the loop by construction.
+  const cWorldConfigBuilder::Launch* worldLaunch = nullptr;
+  cJobPool* jobPool = nullptr;
+  cResourceMgr* resources = nullptr;
+  cAudioEngine* audio = nullptr;
+  cWindowClipboard* clipboard = nullptr;
   double benchSeconds = 0, runSeconds = 0;
   std::string benchPath, benchJson, uiShot;
   lithokraft::cBenchSampleGate benchGate;  ///< JD 2026-10-30: sample only after streaming settles
@@ -946,6 +954,8 @@ static void relaunchWithRenderer(int argc, char** argv, const std::string& backe
 static bool lkStepFrame(FrameCtx& F);
 static void lkShutdownTail(FrameCtx& F);
 static void lkMcpStop(FrameCtx& F);
+static void lkMcpStart(FrameCtx& F, Game& game);
+static bool lkWorldRebuild(FrameCtx& F);
 #if defined(__wasm__)
 static void lkFrameThunk(void* p);
 #endif
@@ -1768,68 +1778,11 @@ int main(int argc, char** argv) {
     // console commands are registered by setMcpServer. Shutdown is
     // sequenced after the frame loop below: stop + join BEFORE the Game
     // is destroyed, because the backends point into it.
-    auto& mcpServer = F.mcpServer;
-    auto& mcpThread = F.mcpThread;
-#if LK_MCP_POSIX_STDIO
-    auto& mcpTransport = F.mcpTransport;
-    auto& mcpSavedStdoutFd = F.mcpSavedStdoutFd;
-#endif
     // Archie Phase 2: the MCP server is (re)started per Game; an in-process world load stops it with
-    // the old Game and starts it again on the new one (the backends point into the Game).
-    auto mcpStart = [&](Game& game) {
-#if defined(__wasm__)
-      // Web build (2026-11-16): a browser tab has no stdin/stdout pipes, so --mcp-stdio fails safe.
-      (void)game;
-      logWarn("mcp: --mcp-stdio is not available in the web build (no process stdio in the browser); MCP server off");
-      return;
-#endif
-      mcpServer = std::make_unique<litholattice::mcp::cMcpServer>(game.mcpBackends());
-      mcpServer->setLogSink([](std::string_view line) {
-        std::fprintf(stderr, "[mcp] %.*s\n", int(line.size()), line.data());
-      });
-      game.setMcpServer(mcpServer.get());
-      // MCP stdout fix (2026-11-10, JD t5117u): logInfo's console copy goes to stderr while
-      // the MCP server owns stdout (both platforms; the log file and tap are unchanged).
-      litholattice::logSetInfoToStderr(true);
-#if LK_MCP_POSIX_STDIO
-      // stdout belongs to JSON-RPC now: save the real stdout for the
-      // transport, then point fd 1 at stderr so logInfo (which writes to
-      // stdout) and any stray printf cannot corrupt the protocol stream.
-      std::fflush(stdout);
-      mcpSavedStdoutFd = ::dup(STDOUT_FILENO);
-      if (mcpSavedStdoutFd >= 0) ::dup2(STDERR_FILENO, STDOUT_FILENO);
-      const int outFd = mcpSavedStdoutFd >= 0 ? mcpSavedStdoutFd : STDOUT_FILENO;
-      mcpTransport = std::make_unique<cMcpStdioTransport>(outFd);
-      litholattice::mcp::cMcpServer* srv = mcpServer.get();
-      cMcpStdioTransport* tr = mcpTransport.get();
-      mcpThread = std::thread([srv, tr] { ::litholattice::setCurrentThreadName("lk-mcp-stdio"); srv->runStdio(*tr); });
-#elif defined(_WIN32)
-      // Windows: the engine's own stdio transport (blocking std::cin);
-      // the thread is detached at shutdown ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â process exit ends it. The
-      // poll-based clean join above is the POSIX path this build targets.
-      litholattice::mcp::cMcpServer* srv = mcpServer.get();
-      // MCP stdout fix (2026-11-10, JD t5117u): the Windows path had no fd redirect, so
-      // logInfo and any stray printf shared stdout with JSON-RPC (the cause of the Stage A
-      // "trailing characters" failures). Same scheme as POSIX: save the real stdout, point
-      // fd 1 at stderr, and send the engine transport's locked writes to the saved fd.
-      std::fflush(stdout);
-      F.mcpSavedStdoutFdWin = _dup(1);
-      if (F.mcpSavedStdoutFdWin >= 0 && _dup2(2, 1) == 0) {
-        litholattice::mcp::cFdStdioTransport::setOutputFd(F.mcpSavedStdoutFdWin);
-      } else {
-        if (F.mcpSavedStdoutFdWin >= 0) { _close(F.mcpSavedStdoutFdWin); F.mcpSavedStdoutFdWin = -1; }
-        litholattice::mcp::cFdStdioTransport::setOutputFd(1);  // fallback: still one locked write per line
-        logWarn("mcp: could not redirect fd 1 to stderr; MCP replies share stdout (writes are still serialized)");
-      }
-      // Fix run 2 (R-RACE-1): the thread flags its exit so shutdown can cancel
-      // the blocking stdin read and JOIN it before the server is freed.
-      F.mcpDone = std::make_shared<std::atomic<bool>>(false);
-      auto done = F.mcpDone;
-      mcpThread = std::thread([srv, done] { ::litholattice::setCurrentThreadName("lk-mcp-stdio"); srv->runStdio(); done->store(true, std::memory_order_release); });
-#endif
-      logWarn("mcp: stdio server running (agent starts with NO permissions; approve with `mcp grant <perm...>` in the console)");
-    };
-    if (mcpStdio) mcpStart(game);
+    // the old Game and starts it again on the new one (the backends point into the Game). R1
+    // (2026-12-17): the start itself lives in lkMcpStart (below, beside lkMcpStop) so
+    // lkWorldRebuild can restart it on the web path too.
+    if (mcpStdio) lkMcpStart(F, game);
     game.setClipboard(&clipboard);
     game.setDisplayModeApplier([window](DisplayMode mode) {
       DisplayDesc d = window->display();
@@ -1983,6 +1936,8 @@ int main(int argc, char** argv) {
     // build 49, 2026-10-19 12:43 EDT). Bench mode always presented
     // because exiting ends the task and flushes the final frame.
     F.window = window; F.renderer = renderer; F.display = &display;
+    F.worldLaunch = &worldLaunch; F.jobPool = &pool; F.resources = &resources;
+    F.audio = &audio; F.clipboard = &clipboard;  // R1: lkWorldRebuild's borrowed set
     F.benchSeconds = benchSeconds; F.runSeconds = runSeconds;
     F.benchPath = benchPath; F.benchJson = benchJson; F.uiShot = uiShot;
     F.streamBench = streamBench; F.streamBenchJson = streamBenchJson;
@@ -1995,54 +1950,10 @@ int main(int argc, char** argv) {
       logInfo("web present: direct frame loop (bench or Node)");
     }
 #endif
-    for (;;) {
-      while (lkStepFrame(F)) {}
-      // 2026-10-31 (JD, Load World): an in-process world load. The old Game is destroyed (its
-      // destructor writes the exit save to disk and joins the sim, streamer and jobs), the
-      // renderer drops its chunk meshes, and the next Game is built on the same window,
-      // renderer, pool, resources, audio and input. Threeway / MCP hold references into the
-      // Game: Archie Phase 2 (JD 2026-11-04) rebinds them (screenshot hooks follow F.game, the MCP
-      // server restarts on the new Game, the software ring clears in order), so no run relaunches.
-      if (!(F.game && F.game->worldLoadRequested())) break;
-      Game::WorldLoadRequest req = F.game->takeWorldLoadRequest();
-      std::string note;
-      GameConfig next = cWorldConfigBuilder::build(worldLaunch, req.args, req.folder, &note);
-      next.settings = F.game->settings();  // the player's live settings carry over
-      logInfo("world load '%s': tearing down the current world%s%s", req.label.c_str(), note.empty() ? "" : " | ", note.c_str());
-      const auto tl0 = Clock::now();
-      const bool hadMcp = F.mcpServer != nullptr;
-      if (hadMcp) lkMcpStop(F);     // its backends point into the old Game
-      if (swThreewayOn) F.sw.drain();  // the frame job in flight finishes on the executor first
-      if (threewayOn) F.rw.drain();
-      F.game.reset();               // exit save on disk; sim, streamer, jobs joined
-      const auto tlSave = Clock::now();
-      // No mesh of the old world survives into the new one. Software threeway: the clear rides the
-      // upload ring behind the old world's tombstones; Vulkan threeway: under the renderer guard.
-      // t46u item 2: one call for every path; the mailbox forwards (single-thread), stages it in
-      // the software upload ring, or queues it for the Vulkan render thread.
-      F.mbox->enqueueClearChunkMeshes();
-      const auto tl1 = Clock::now();
-      F.game = std::make_unique<Game>(next, *F.mbox, pool, resources, audio, input);
-      Game& ng = *F.game;
-      if (!ng.ok()) { logError("world load '%s' FAILED: the new world did not build; exiting", req.label.c_str()); break; }
-      if (hadMcp) mcpStart(ng);
-      ng.setClipboard(&clipboard);
-      ng.setDisplayModeApplier([window](DisplayMode mode) {
-        DisplayDesc d = window->display();
-        d.mode = mode;
-        window->setDisplay(d);
-      });
-      ng.enterMenu();
-      // 2026-11-19 (JD, Litho GUI shell): the boot screen while the new world streams in, then play
-      // (or the picked spawn), the same follow-up as before.
-      ng.beginBoot(req.label, next.startSpawn, true);
-      F.tLast = Clock::now();
-      logInfo("world load '%s': done | teardown %.0f ms (exit save + joins %.0f ms, mesh clear %.0f ms), build %.0f ms | save '%s'", req.label.c_str(),
-              std::chrono::duration<double, std::milli>(tl1 - tl0).count(),
-              std::chrono::duration<double, std::milli>(tlSave - tl0).count(),
-              std::chrono::duration<double, std::milli>(tl1 - tlSave).count(),
-              std::chrono::duration<double, std::milli>(F.tLast - tl1).count(), next.saveDir.empty() ? "(none)" : next.saveDir.c_str());
-    }
+    // R1 (2026-12-17): the in-process world rebuild lives in lkWorldRebuild (below),
+    // shared with the web frame thunk; the loop breaks exactly when it returns false
+    // (no load pending, or the new world failed to build), as the inline block did.
+    for (;;) { while (lkStepFrame(F)) {} if (!lkWorldRebuild(F)) break; }
     lkShutdownTail(F);
 #if !defined(__wasm__)
     if (F.game && F.game->restartRequested()) g_relaunchBackend = F.game->settings().renderer;
@@ -2599,6 +2510,128 @@ static bool lkStepFrame(FrameCtx& F) {
   return true;
 }
 
+// MCP start (P2c, F-M9; Archie Phase 2): the stdio server is (re)started per Game; an
+// in-process world load stops it with the old Game and starts it again on the new one
+// (the backends point into the Game). Factored out of main() (R1, 2026-12-17) so
+// lkWorldRebuild restarts it too; the body is the old mcpStart lambda's, with the
+// mcpThread alias moved into the branches that use it (see the note at its top).
+static void lkMcpStart(FrameCtx& F, Game& game) {
+  auto& mcpServer = F.mcpServer;
+  // (mcpThread is aliased inside the two branches that assign it: on the web
+  // build neither branch compiles, and a top-level alias would warn unused.)
+#if LK_MCP_POSIX_STDIO
+  auto& mcpTransport = F.mcpTransport;
+  auto& mcpSavedStdoutFd = F.mcpSavedStdoutFd;
+#endif
+#if defined(__wasm__)
+  // Web build (2026-11-16): a browser tab has no stdin/stdout pipes, so --mcp-stdio fails safe.
+  (void)game;
+  logWarn("mcp: --mcp-stdio is not available in the web build (no process stdio in the browser); MCP server off");
+  return;
+#endif
+  mcpServer = std::make_unique<litholattice::mcp::cMcpServer>(game.mcpBackends());
+  mcpServer->setLogSink([](std::string_view line) {
+    std::fprintf(stderr, "[mcp] %.*s\n", int(line.size()), line.data());
+  });
+  game.setMcpServer(mcpServer.get());
+  // MCP stdout fix (2026-11-10, JD t5117u): logInfo's console copy goes to stderr while
+  // the MCP server owns stdout (both platforms; the log file and tap are unchanged).
+  litholattice::logSetInfoToStderr(true);
+#if LK_MCP_POSIX_STDIO
+  // stdout belongs to JSON-RPC now: save the real stdout for the
+  // transport, then point fd 1 at stderr so logInfo (which writes to
+  // stdout) and any stray printf cannot corrupt the protocol stream.
+  std::fflush(stdout);
+  mcpSavedStdoutFd = ::dup(STDOUT_FILENO);
+  if (mcpSavedStdoutFd >= 0) ::dup2(STDERR_FILENO, STDOUT_FILENO);
+  const int outFd = mcpSavedStdoutFd >= 0 ? mcpSavedStdoutFd : STDOUT_FILENO;
+  mcpTransport = std::make_unique<cMcpStdioTransport>(outFd);
+  litholattice::mcp::cMcpServer* srv = mcpServer.get();
+  cMcpStdioTransport* tr = mcpTransport.get();
+  auto& mcpThread = F.mcpThread;
+  mcpThread = std::thread([srv, tr] { ::litholattice::setCurrentThreadName("lk-mcp-stdio"); srv->runStdio(*tr); });
+#elif defined(_WIN32)
+  // Windows: the engine's own stdio transport (blocking std::cin);
+  // the thread is detached at shutdown ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â process exit ends it. The
+  // poll-based clean join above is the POSIX path this build targets.
+  litholattice::mcp::cMcpServer* srv = mcpServer.get();
+  // MCP stdout fix (2026-11-10, JD t5117u): the Windows path had no fd redirect, so
+  // logInfo and any stray printf shared stdout with JSON-RPC (the cause of the Stage A
+  // "trailing characters" failures). Same scheme as POSIX: save the real stdout, point
+  // fd 1 at stderr, and send the engine transport's locked writes to the saved fd.
+  std::fflush(stdout);
+  F.mcpSavedStdoutFdWin = _dup(1);
+  if (F.mcpSavedStdoutFdWin >= 0 && _dup2(2, 1) == 0) {
+    litholattice::mcp::cFdStdioTransport::setOutputFd(F.mcpSavedStdoutFdWin);
+  } else {
+    if (F.mcpSavedStdoutFdWin >= 0) { _close(F.mcpSavedStdoutFdWin); F.mcpSavedStdoutFdWin = -1; }
+    litholattice::mcp::cFdStdioTransport::setOutputFd(1);  // fallback: still one locked write per line
+    logWarn("mcp: could not redirect fd 1 to stderr; MCP replies share stdout (writes are still serialized)");
+  }
+  // Fix run 2 (R-RACE-1): the thread flags its exit so shutdown can cancel
+  // the blocking stdin read and JOIN it before the server is freed.
+  F.mcpDone = std::make_shared<std::atomic<bool>>(false);
+  auto done = F.mcpDone;
+  auto& mcpThread = F.mcpThread;
+  mcpThread = std::thread([srv, done] { ::litholattice::setCurrentThreadName("lk-mcp-stdio"); srv->runStdio(); done->store(true, std::memory_order_release); });
+#endif
+  logWarn("mcp: stdio server running (agent starts with NO permissions; approve with `mcp grant <perm...>` in the console)");
+}
+
+// R1 (2026-12-17): factored out of main()'s frame loop so the web frame thunk
+// (lkFrameThunk) runs the identical rebuild when lkStepFrame stops for a load;
+// before, the thunk read that stop as a quit and the picker froze over a dead
+// module. Returns false when no load is pending or the new world failed to build
+// (main()'s old break cases); true after a successful rebuild.
+static bool lkWorldRebuild(FrameCtx& F) {
+  // 2026-10-31 (JD, Load World): an in-process world load. The old Game is destroyed (its
+  // destructor writes the exit save to disk and joins the sim, streamer and jobs), the
+  // renderer drops its chunk meshes, and the next Game is built on the same window,
+  // renderer, pool, resources, audio and input. Threeway / MCP hold references into the
+  // Game: Archie Phase 2 (JD 2026-11-04) rebinds them (screenshot hooks follow F.game, the MCP
+  // server restarts on the new Game, the software ring clears in order), so no run relaunches.
+  if (!(F.game && F.game->worldLoadRequested())) return false;
+  Game::WorldLoadRequest req = F.game->takeWorldLoadRequest();
+  std::string note;
+  GameConfig next = cWorldConfigBuilder::build(*F.worldLaunch, req.args, req.folder, &note);
+  next.settings = F.game->settings();  // the player's live settings carry over
+  logInfo("world load '%s': tearing down the current world%s%s", req.label.c_str(), note.empty() ? "" : " | ", note.c_str());
+  const auto tl0 = Clock::now();
+  const bool hadMcp = F.mcpServer != nullptr;
+  if (hadMcp) lkMcpStop(F);     // its backends point into the old Game
+  if (F.swThreewayOn) F.sw.drain();  // the frame job in flight finishes on the executor first
+  if (F.threewayOn) F.rw.drain();
+  F.game.reset();               // exit save on disk; sim, streamer, jobs joined
+  const auto tlSave = Clock::now();
+  // No mesh of the old world survives into the new one. Software threeway: the clear rides the
+  // upload ring behind the old world's tombstones; Vulkan threeway: under the renderer guard.
+  // t46u item 2: one call for every path; the mailbox forwards (single-thread), stages it in
+  // the software upload ring, or queues it for the Vulkan render thread.
+  F.mbox->enqueueClearChunkMeshes();
+  const auto tl1 = Clock::now();
+  F.game = std::make_unique<Game>(next, *F.mbox, *F.jobPool, *F.resources, *F.audio, *F.input);
+  Game& ng = *F.game;
+  if (!ng.ok()) { logError("world load '%s' FAILED: the new world did not build; exiting", req.label.c_str()); return false; }
+  if (hadMcp) lkMcpStart(F, ng);
+  ng.setClipboard(F.clipboard);
+  ng.setDisplayModeApplier([window = F.window](DisplayMode mode) {
+    DisplayDesc d = window->display();
+    d.mode = mode;
+    window->setDisplay(d);
+  });
+  ng.enterMenu();
+  // 2026-11-19 (JD, Litho GUI shell): the boot screen while the new world streams in, then play
+  // (or the picked spawn), the same follow-up as before.
+  ng.beginBoot(req.label, next.startSpawn, true);
+  F.tLast = Clock::now();
+  logInfo("world load '%s': done | teardown %.0f ms (exit save + joins %.0f ms, mesh clear %.0f ms), build %.0f ms | save '%s'", req.label.c_str(),
+          std::chrono::duration<double, std::milli>(tl1 - tl0).count(),
+          std::chrono::duration<double, std::milli>(tlSave - tl0).count(),
+          std::chrono::duration<double, std::milli>(tl1 - tlSave).count(),
+          std::chrono::duration<double, std::milli>(F.tLast - tl1).count(), next.saveDir.empty() ? "(none)" : next.saveDir.c_str());
+  return true;
+}
+
 // MCP shutdown (P2c, F-M9; Archie Phase 2: also before an in-process world load): stop + join the
 // stdio thread and drop the server BEFORE the Game (and its adapters) is destroyed.
 static void lkMcpStop(FrameCtx& F) {
@@ -2825,6 +2858,10 @@ static void lkFrameThunk(void* p) {
     throw;
   }
   if (!more) {
+    // R1 (2026-12-17): a stop for a pending world load is not a quit: run the
+    // same rebuild main()'s loop runs and keep the frame loop alive. Only a
+    // stop with no load pending (or a failed rebuild) falls through to shutdown.
+    if (lkWorldRebuild(F)) return;
     lk_frame_loop_cancel();
     lkShutdownTail(F);
     F.game.reset();

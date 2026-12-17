@@ -43,3 +43,4 @@ One board for the whole company. Its whole job: nobody steps on anybody's toes, 
 | 2026-10-23 06:1x EDT | Elfie | host/lithocef/ (lithocef_boot_smoke.cpp NEW + CMakeLists.txt + README.md) — lifecycle smoke: re-boot clause, finite ring, handshake-during-boot; gated 3/3 ctest locally before landing |
 | 2026-10-23 06:2x EDT | Elfie | RELEASED host/lithocef/ — boot smoke landed; gate: ctest 3/3 + all three smokes 15/15 direct; files hash-verified on the share |
 | Fix run 2 (2026-10-23, JD-approved): counters, MCP shutdown, net, tests, sqrt, iksolve, docs | Cortana | 2026-10-23 14:30 | Released 2026-10-23 14:55 (uncommitted on main; .orig-2026-10-23-fix2 backups) |
+| `game/LithoKraft/src/app/main.cpp` | Elfie (R1 crew) | 2026-12-17 11:29 | fix/web-world-load | R1: factor the in-process world rebuild into lkWorldRebuild + lkMcpStart so the web frame thunk rebuilds on a picker load instead of exiting (JD ruling 2026-12-17, R1 through R4) | Active |
