@@ -85,5 +85,13 @@ target_sources(lithokraft_game PRIVATE deceitor.cpp deceitor_selftest.cpp)
 # interchange_selftest.cpp joins the app selftest.
 target_sources(lithokraft_game PRIVATE interchange.cpp interchange_selftest.cpp)
 target_compile_definitions(lithokraft_game PRIVATE LITHOKRAFT_COMMIT="${LK_GIT_COMMIT}")  # 2026-10-16 (JD) F3 release info
+# 2026-12-17 (JD, web demo ruling): the public demo keeps its world selection screen, but the
+# screen lists only the AC Flat world plus the player's own saved worlds; the other catalog
+# worlds are debug worlds and come off the demo list. OFF by default, so native and bench
+# builds keep the full catalog; the web publish configures -DLITHOKRAFT_DEMO_WORLDS=ON.
+option(LITHOKRAFT_DEMO_WORLDS "Demo world list: the world picker lists only AC Flat plus saved worlds" OFF)
+if(LITHOKRAFT_DEMO_WORLDS)
+  target_compile_definitions(lithokraft_game PRIVATE LK_DEMO_WORLDS=1)
+endif()
 target_include_directories(lithokraft_game PRIVATE ${LK_BUILD_COUNTER_HEADER_DIR})
 add_dependencies(lithokraft_game lk_build_counter)  # bump before every game/exe build

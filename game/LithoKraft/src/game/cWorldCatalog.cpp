@@ -97,6 +97,15 @@ std::vector<cWorldCatalog::Listing> cWorldCatalog::listWorlds(const std::string&
   const bool haveRoot = !savesRoot.empty() && fs::is_directory(root, ec);
   for (size_t i = 0; i < entries_.size(); ++i) {
     const Entry& e = entries_[i];
+#if defined(LK_DEMO_WORLDS)
+    // 2026-12-17 (JD, web demo ruling): in the demo build the picker lists only AC Flat from
+    // the catalog; the other catalog worlds are debug worlds. The catalog itself is unchanged
+    // (console world_load, bench scenes and the native build keep every world), and the saved
+    // world folders scanned below still list, so saving and reopening other worlds keeps
+    // working. Nothing here touches save data: an unlisted world's folder is left exactly as
+    // it is on disk (it is also skipped by the folder scan, as a catalog world's own folder).
+    if (e.id != "ac-flat") continue;
+#endif
     Listing l;
     l.catalog = int(i);
     l.id = e.id;

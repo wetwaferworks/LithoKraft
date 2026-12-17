@@ -32,6 +32,8 @@ class cWorldCatalog final {
   /// The catalog (catalog order) followed by every folder directly under `savesRoot` that looks like
   /// a world (cWorldConfigBuilder::looksLikeWorld) and is not a catalog world's own save folder,
   /// sorted by name. Directory entries and file times only. Missing / unreadable root: catalog only.
+  /// Demo builds (LK_DEMO_WORLDS, 2026-12-17 JD): the catalog part lists only AC Flat; the saved
+  /// folder part is unchanged, so saved worlds still list and load.
   std::vector<Listing> listWorlds(const std::string& savesRoot) const;
   /// The folder name a catalog world persists to under <data root>/saves ("" = never saved).
   static std::string saveFolderFor(const std::string& id);
