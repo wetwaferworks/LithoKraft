@@ -25,6 +25,13 @@ def main(tree: str, build: str) -> int:
         st = strip_custom(raw)
         (out / f"{name}-stripped.wasm").write_bytes(st)
         print(name, len(raw), hashlib.sha256(raw).hexdigest(), "stripped", len(st), hashlib.sha256(st).hexdigest())
+    # Regenerate the staged engine assets from engine/assets first: lkpack.py
+    # packs wasm/stage/engine-assets as-is, and a stale stage silently ships
+    # old shaders in the pack (2026-12-18: the staged hud.frag/hud.vert
+    # predated the textured-icon HUD shader, so web inventory/hotbar icons
+    # drew as font-glyph fragments while native builds were fine).
+    r = subprocess.run([sys.executable, str(tree / "wasm" / "translate_shaders.py")], cwd=str(tree))
+    if r.returncode: return r.returncode
     r = subprocess.run([sys.executable, str(tree / "wasm" / "lkpack.py"), str(tree), str(out / "LithoKraft.lkp2")], cwd=str(tree))
     if r.returncode: return r.returncode
     pk = (out / "LithoKraft.lkp2").read_bytes()
