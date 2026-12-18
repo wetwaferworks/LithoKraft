@@ -247,6 +247,10 @@ Game::Game(const GameConfig& cfg, IRenderer& renderer, cJobPool& pool, cResource
       mcpSenses_(audio, [this] { return snapshotMcpPlayer(); },
                  [this] { return mcpWorldTick_.load(std::memory_order_relaxed); }, camera_.pilotRig()),  // Cortana 2026-10-15 1658: F-2 (MCP thread must not read the sim triple buffer)
       settings_(cfg.settings) {
+  // 2026-12-18 (JD, web demo ruling): the F3 stats block follows the debugStats
+  // setting (off by default in demo builds, on in native / dev builds); --capture
+  // still wins. The controls panel's default is build-gated in game.h.
+  showDebug_ = settings_.debugStats && !cfg.capture;
   // Projectile seams (P2c, ENT-1): voxel queries ride the sim's
   // race-free getBlock (the same read the entity behaviors use) and the
   // block registry's solidity/density; chunk-ahead requests land on the
@@ -3391,7 +3395,11 @@ void Game::handleToggles() {
   if (input_.pressed(Action::ToggleControls)) showControls_ = !showControls_;
   if (input_.pressed(Action::ToggleHUD)) showHud_ = !showHud_;
   if (input_.pressed(Action::Screenshot)) logInfo("%s", requestScreenshot(ScreenshotRequest{}).c_str());  // 2026-10-25 (JD): F2
-  if (input_.pressed(Action::ToggleDebug)) showDebug_ = !showDebug_ && !cfg_.capture;  // capture: F3 stays off
+  if (input_.pressed(Action::ToggleDebug)) {  // capture: F3 stays off; the setting follows the key (ToggleEUV precedent)
+    showDebug_ = !showDebug_ && !cfg_.capture;
+    settings_.debugStats = showDebug_;
+    saveSettings();
+  }
   if (input_.pressed(Action::Inventory)) setInventoryOpen(!inventoryOpen_);
   if (input_.pressed(Action::ReloadResources)) reloadResources();
   // PlayM4 (JD t4701u): numpad 7 compiles a Trace-in-time chip around the player, 8 stops it, 9 cycles its speed.
@@ -4010,6 +4018,10 @@ void Game::onSettingsChanged(const GameSettings& s) {
   if (s.masterVolume != old.masterVolume) audio_.post(AudioCommand::masterGain(s.masterVolume));
   if (s.muted != old.muted) audio_.setEnabled(!s.muted);
   if (s.hudScale != old.hudScale) ui_.setHudScalePref(s.hudScale);
+  if (s.debugStats != old.debugStats) {  // 2026-12-18 (JD): Settings checkbox drives the F3 block live; capture still wins
+    showDebug_ = s.debugStats && !cfg_.capture;
+    logInfo("settings: debug stats -> %s", s.debugStats ? "on" : "off");
+  }
   if (s.displayMode != old.displayMode && displayApplier_) displayApplier_(displayModeFromIndex(s.displayMode));
   if (s.tps != old.tps && sim_) {
     sim_->setTickRate(s.tps);
@@ -6252,6 +6264,9 @@ HudModel Game::hudModel() const {
   m.controlLines = showControls_ ? controlsPanelLines(input_.map())
                                  : std::vector<std::string>{controlsToggleLabel(input_.map()) + "  show controls"};
   if (cfg_.capture && !showControls_) m.controlLines.clear();  // playtest 2026-10-16: no hint text
+#if defined(LK_DEMO_WORLDS)
+  if (!showControls_) m.controlLines.clear();  // 2026-12-18 (JD): the demo screen carries no controls hint either; F4 opens the panel on request
+#endif
   return m;
 }
 

@@ -1128,6 +1128,8 @@ void cGameUi::openSettings(const GameSettings& cur) {
     }
     // F56-4 (Proposed by JD, Built by Cortana): F3-style perf readout, off by default (live).
     box("Performance readout (FPS, frame / update / GPU ms)", "set-perf-readout", cur.fpsCounter, [](GameSettings& s, bool v) { s.fpsCounter = v; });
+    // 2026-12-18 (JD): the F3 debug stats block, settings-controlled (demo builds default it off; the TPS meter always stays).
+    box("Debug stats (F3: position / FPS / chunk / renderer)", "set-debug-stats", cur.debugStats, [](GameSettings& s, bool v) { s.debugStats = v; });
   }
 
   // ---- Sim: the tick rate and the EUV domain apply live; the tick radius at boot.
