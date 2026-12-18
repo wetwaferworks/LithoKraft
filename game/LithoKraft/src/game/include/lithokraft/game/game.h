@@ -1003,9 +1003,13 @@ class Game {
   struct ItemPrevPos { uint64_t id = 0; double x = 0, y = 0, z = 0; };
   std::vector<ItemPrevPos> itemPrev_;
   std::chrono::steady_clock::time_point itemTickAt_{};
+#if defined(LK_DEMO_WORLDS)
+  bool showControls_ = false;  // web demo (JD 2026-12-18): clean screen by default; F4 shows the panel on request
+#else
   bool showControls_ = true;   // F4: controls panel (ToggleControls)
+#endif
   bool showHud_ = true;        // F1: hide all HUD (like Minecraft)
-  bool showDebug_ = true;      // F3: stats overlay
+  bool showDebug_ = true;      // F3: stats overlay; the constructor re-seeds it from settings_.debugStats (capture still wins)
   bool inventoryOpen_ = false; // E: creative block palette
   bool typing_ = false;        // keyboard block typing capture
   int typeX_ = 0, typeY_ = 0, typeZ_ = 0;
