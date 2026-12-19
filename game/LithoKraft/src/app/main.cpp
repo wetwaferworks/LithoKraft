@@ -1857,9 +1857,19 @@ int main(int argc, char** argv) {
         if (!cfg.startSpawn.empty()) game.startAt(cfg.startSpawn);
         game.enterPlay();
       } else {
+#if defined(LK_DEMO_WORLDS)
+        // 2026-12-18 (JD, web demo ruling): direct launch. The demo skips the launch menu and
+        // the world picker entirely: the boot screen covers the stream-in, then play begins in
+        // the launch world (AC Flat, set by the LK_DEMO_WORLDS block above; the Game
+        // constructor has already loaded its save as usual). The menu and the picker stay
+        // built and reachable from play (pause menu -> menu -> Play); only the launch stop
+        // is removed. An explicit --spawn still starts at the spawn, as the path below does.
+        game.beginBoot("", cfg.startSpawn, true);
+#else
         // 2026-11-19 (JD, Litho GUI shell): the boot screen over the menu while the spawn area streams
         // in, then --spawn's start (2026-10-30) exactly as before; no boot screen = the old direct calls.
         game.beginBoot("", cfg.startSpawn, !cfg.startSpawn.empty());
+#endif
       }
     }
 
