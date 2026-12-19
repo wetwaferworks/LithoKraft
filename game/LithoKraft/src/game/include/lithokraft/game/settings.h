@@ -129,6 +129,11 @@ struct GameSettings {
   bool frameGate = false;
   int renderShiftMode = 5;
   bool fpsCounter = false;  ///< Cortana 2026-10-15 1610; F56-4 (2026-10-17): perf readout on every backend (FPS, avg/p99 ms, update ms, GPU ms; off by default)
+#if defined(LK_DEMO_WORLDS)
+  bool debugStats = false;  ///< 2026-12-18 (JD, web demo ruling): the F3 debug stats block is settings-controlled and starts OFF in demo builds, so the published game screen is clean by default (the TPS meter line stays). F3 or the Settings checkbox turns it on.
+#else
+  bool debugStats = true;   ///< 2026-12-18: the F3 debug stats block is settings-controlled; native / dev builds keep the long-standing starts-on default. F3 or the Settings checkbox turns it off.
+#endif
 #if defined(NDEBUG)
   bool tickProfile = false;  ///< release builds: tick/GUI profiling stays opt-in
                              ///< via LL_TICK_PROFILE (strip-logging doctrine).
