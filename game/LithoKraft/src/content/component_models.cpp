@@ -17,7 +17,9 @@ constexpr const char* kModels[] = {
     "routor_mode1", "routor_mode2", "routor_mode3", "dividor",
     "edgeor_rising", "edgeor_falling", "edgeor_both", "ifor_eq", "ifor_ne", "ifor_gt", "ifor_ge", "ifor_lt", "ifor_le",
     "countor_wrap_up", "countor_wrap_down", "countor_clamp_up", "countor_clamp_down",  // 2026-12-02: CloudAtlas Edgeor / If-Or / Countor v1
-    "dialor_v01", "dialor_v32", "dialor_v64", "watchor", "bitor_and", "bitor_or", "bitor_xor", "bitor_nor", "pushor_retracted", "swivelor_d00", "swivelor_d16", "swivelor_d32", "swivelor_d64",
+    "dialor_v01", "dialor_v32", "dialor_v64",
+    "dialor_v016", "dialor_v048", "dialor_v080", "dialor_v112", "dialor_v144", "dialor_v176", "dialor_v208", "dialor_v240",  // 2026-12-18: CloudAtlas Dialor 8-stills pack (one needle still per 32 output levels; legacy three stay registered)
+    "watchor", "bitor_and", "bitor_or", "bitor_xor", "bitor_nor", "pushor_retracted", "swivelor_d00", "swivelor_d16", "swivelor_d32", "swivelor_d64",
     "via_single", "via_top", "via_bottom", "via_mid", "via_elbow_single", "via_elbow_upjoint", "via_elbow_sidejoint", "via_elbow_mid"};  // B9 2026-11-12: CloudAtlas Via B lattice cage + elbows  // B9 2026-11-12: CloudAtlas Swivelor row B detent stills
     //  // B9 2026-11-12: CloudAtlas Pushor row B retracted (extended stills illustrative, not installed)
     //  // C9 2026-11-12: CloudAtlas Bitor row B AND / OR / XOR / NOR stills (JD 6:39 AM ET ranges)  // B9 2026-11-12: CloudAtlas Watchor row B (eye cube)  // 2026-11-11: CloudAtlas Dialor concept C stills  // 2026-11-05: CloudAtlas Dividor  // PlayB: CloudAtlas Routor

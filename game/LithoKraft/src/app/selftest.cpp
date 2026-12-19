@@ -2642,7 +2642,9 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
               "L8 READOUT R10: every segment sits inside the 44 x 28 box at CloudAtlas's origin, three cells per alpha code, G = 1 marks never draw");
         // R11: Dialor / Breakor model top under the box (fails until CloudAtlas's wider models are in).
         bool fit = true;
-        for (const char* mName : {"dialor_v01", "dialor_v32", "dialor_v64", "breakor_closed", "breakor_tripped"}) {
+        for (const char* mName : {"dialor_v01", "dialor_v32", "dialor_v64", "dialor_v016", "dialor_v048", "dialor_v080",
+                                  "dialor_v112", "dialor_v144", "dialor_v176", "dialor_v208", "dialor_v240", "breakor_closed",
+                                  "breakor_tripped"}) {
           const Readout3OriginL8* o = readout3L8Of(mName[0] == 'd' ? "dialor" : "breakor");
           int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
           v2ReadoutFootprint(o->ox, o->oy, x0, x1, z0, z1, kReadout3W, kReadout3H);
@@ -2658,7 +2660,7 @@ int runSelfTests(const std::string& scriptsDir, const std::vector<std::filesyste
           if (!flat) std::printf("  L8 model fit: %s top missing or not flat under the readout box\n", mName);
           fit = fit && flat;
         }
-        check(fit, "L8 READOUT R11: the Dialor (3 stills) and Breakor (2 states) model tops lie flat under the readout box (wider models)");
+        check(fit, "L8 READOUT R11: the Dialor (11 stills) and Breakor (2 states) model tops lie flat under the readout box (wider models)");
         // R12..R14: what stays as it was.
         const std::string rj16 = slurpBin(packsRoot / "pack_16" / "resources.json"), rj128 = slurpBin(packsRoot / "pack_128" / "resources.json");
         bool bindL8 = true;

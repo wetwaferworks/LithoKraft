@@ -176,6 +176,12 @@ add_test(NAME lithokraft_items_selftest COMMAND lithokraft_items_selftest WORKIN
 # run manually: ./biome_capture <outdir>).
 add_executable(biome_capture biome_capture.cpp)
 target_link_libraries(biome_capture PRIVATE lithokraft_game)
+
+# Manual verification tool (not a ctest entry), 2026-12-18 Dialor 8-stills
+# wiring: renders the component-test Dialor stepped across all eight needle
+# bands with the production mesher/appearance.
+add_executable(dialor_capture dialor_capture.cpp)
+target_link_libraries(dialor_capture PRIVATE lithokraft_game)
 set_target_properties(biome_capture PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 litholattice_module_options(biome_capture)
 # Foliage meshing counter (Crew Canopy, F-B): headless quad/vert/byte counts over
