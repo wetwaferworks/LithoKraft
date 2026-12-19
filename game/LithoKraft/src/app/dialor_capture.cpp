@@ -140,6 +140,7 @@ int main(int argc, char** argv) {
   // Model registry verdict (this is where the delivered .lthm files are judged).
   const auto& models = lithokraft::cComponentModels::instance();
   std::printf("dialor_capture: component model report: \"%s\"\n", models.report().c_str());
+  int failures = 0;
   bool allFound = true;
   for (const char* n : {"dialor_v01", "dialor_v32", "dialor_v64", "dialor_v016", "dialor_v048", "dialor_v080",
                         "dialor_v112", "dialor_v144", "dialor_v176", "dialor_v208", "dialor_v240"}) {
@@ -156,6 +157,44 @@ int main(int argc, char** argv) {
     if (dl.still != prev) { std::printf(" %d->%s", v, dl.still); prev = dl.still; }
   }
   std::printf("\n");
+
+  // The same Dialor assertions the signal selftest makes (band table for every
+  // dial value x on/off, readout footprint, readout window on every still's
+  // model top), so this tool gives the wiring verdict without the full suite.
+  {
+    bool look = true;
+    for (int v = 0; v <= 64; ++v)
+      for (bool on : {true, false}) {
+        const auto dl = lithokraft::dialorTopLook(litholattice::makeState(v, v & 3, 0, on));
+        const std::string want = v <= 8    ? "v016"
+                                 : v <= 16 ? "v048"
+                                 : v <= 24 ? "v080"
+                                 : v <= 32 ? "v112"
+                                 : v <= 40 ? "v144"
+                                 : v <= 48 ? "v176"
+                                 : v <= 56 ? "v208"
+                                           : "v240";
+        look = look && dl.value == v && want == dl.still && dl.readoutX == 60 && dl.readoutY == 52;
+      }
+    std::printf("dialor_capture: band-table assertion (all 65 values x on/off, readout origin 60,52): %s\n",
+                look ? "PASS" : "FAIL");
+    if (!look) ++failures;
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    lithokraft::v2ReadoutFootprint(60, 52, x0, x1, z0, z1, lithokraft::kReadout3W, lithokraft::kReadout3H);
+    const bool covers = x0 * 8 <= 60 && x1 * 8 >= 104 && z0 * 8 <= 52 && z1 * 8 >= 80;
+    std::printf("dialor_capture: readout footprint covers the three-digit box: %s\n", covers ? "PASS" : "FAIL");
+    if (!covers) ++failures;
+    bool onTop = true;
+    for (const char* m : {"dialor_v01", "dialor_v32", "dialor_v64", "dialor_v016", "dialor_v048", "dialor_v080",
+                          "dialor_v112", "dialor_v144", "dialor_v176", "dialor_v208", "dialor_v240"}) {
+      const lithokraft::foliage::Mesh* mesh = models.find(m);
+      const int t = mesh ? lithokraft::cComponentModels::topAt(*mesh, (x0 + x1) / 2, (z0 + z1) / 2) : -1;
+      std::printf("  readout-window topAt %-14s %d\n", m, t);
+      onTop = onTop && t >= 0 && t < 16;
+    }
+    std::printf("dialor_capture: readout window sits on the model top (all 11 stills): %s\n", onTop ? "PASS" : "FAIL");
+    if (!onTop) ++failures;
+  }
 
   // Resources (pack_128, the full-fidelity pack), exactly like the game loads them.
   const std::string engineAssets = root + "/engine/assets", gameAssets = root + "/game/LithoKraft/assets";
@@ -211,7 +250,7 @@ int main(int argc, char** argv) {
     return std::tuple<std::vector<litholattice::PackedVertex>, float, float, float>{verts, ox, oy, oz};
   };
 
-  int failures = allFound ? 0 : 1;
+  if (!allFound) ++failures;
   const float ccx = pad->cx + 0.5f, ccz = pad->cz + 0.5f, topY = float(cellY + 1);
   for (int v : {0, 9, 17, 25, 32, 40, 41, 49, 57, 64}) {
     map.setState(pad->cx, cellY, pad->cz, litholattice::makeState(v, 0, 0, v > 0));
