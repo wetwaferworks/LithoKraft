@@ -298,15 +298,30 @@ void machineBox(const CustomBlock& cell, MeshWriter& out, const int lo[3], const
 // The Redirector lane overlays and the Catchor readout are drawn on the slab top (y = 2).
 } // namespace
 DialorTopLook dialorTopLook(CellState s) {
-  // FLAG (8): the pointer snaps among the three shipped concept C stills (1-16 -> v01, 17-48 ->
-  // v32, 49-64 -> v64). The exact strength is the two-digit readout, which the A9 build never
-  // drew: its readout mask carried no segment ids (R = 255 everywhere -> the shader discarded
-  // every fragment) and its origin (72, 48) was the window bezel, not the digit cells.
-  // C9 2026-11-12 (JD): 0 is a dial position; 0..16 -> v01 (the pointer's lowest still; no new still).
+  // FLAG (8): the pointer snaps among the eight CloudAtlas stills delivered 2026-12-18
+  // (dialor-8stills pack): 0..8 -> v016, 9..16 -> v048, 17..24 -> v080, 25..32 -> v112,
+  // 33..40 -> v144, 41..48 -> v176, 49..56 -> v208, 57..64 -> v240. Each still is named
+  // for the mid output level of its band (level = dial x 4, so one still per 32 levels);
+  // the stills carry coarse needle position only, and the exact strength is the
+  // three-digit readout below (value3 = lkSetPointLevel). Not shader rotation.
+  // History: the original concept C set had three stills (0..16 -> v01, 17..48 -> v32,
+  // 49..64 -> v64). Those models stay registered in component_models.cpp, but this table
+  // supersedes them for the Dialor top look. (The A9 readout never drew: its mask
+  // carried no segment ids and its origin was the window bezel, not the digit cells;
+  // that history rides with the readout code.)
+  // C9 2026-11-12 (JD): 0 is a dial position; 0..8 -> v016 (the pointer's lowest still).
   const int dial = stValue(s) >= 0 && stValue(s) <= kMaxSignal ? stValue(s) : 0;
   // 2026-12-04 (JD, CloudAtlas CTAD-14 v2): the readout is the three-digit 44 x 28 box at 128 px; was (76, 57).
   // 2026-12-13 L8 (CloudAtlas v2 art, NOTES.md): box origin (60, 52); was (68, 48).
-  return {dial <= 16 ? "v01" : dial <= 48 ? "v32" : "v64", dial, 60, 52};
+  const char* still = dial <= 8    ? "v016"
+                      : dial <= 16 ? "v048"
+                      : dial <= 24 ? "v080"
+                      : dial <= 32 ? "v112"
+                      : dial <= 40 ? "v144"
+                      : dial <= 48 ? "v176"
+                      : dial <= 56 ? "v208"
+                                   : "v240";
+  return {still, dial, 60, 52};
 }
 const char* bitorStillOf(CellState s) {
   static constexpr const char* kStill[4] = {"and", "or", "xor", "nor"};
@@ -374,9 +389,9 @@ bool v2LookOf(const CustomBlock& cell, const BlockDef& def, V2Look& L) {
       break;
     }
     case SimRole::Dialor: {
-      // FLAG (8): live pointer snaps among the three shipped stills (v01 / v32 / v64).
-      // 1-16 -> v01, 17-48 -> v32, 49-64 -> v64. Exact value is the two-digit readout.
-      // Not shader rotation, and no invented 64-step models.
+      // FLAG (8): live pointer snaps among the eight 2026-12-18 stills (v016..v240,
+      // one per 8 dial positions; see dialorTopLook). Exact value is the three-digit readout.
+      // Not shader rotation.
       // B9 2026-11-11: shared with the selftest (dialorTopLook); readout at the ghost-88 digit cells.
       const DialorTopLook dl = dialorTopLook(s);
       set("dialor", "dialor", dl.still, "v01");

@@ -3281,28 +3281,41 @@ int runSignalSelfTest() {
     check(cComponentModels::instance().find("dialor_v01") && cComponentModels::instance().find("dialor_v32") &&
           cComponentModels::instance().find("dialor_v64"),
           "DIALOR: concept C models dialor_v01/v32/v64 load (dial on top)");
+    check(cComponentModels::instance().find("dialor_v016") && cComponentModels::instance().find("dialor_v048") &&
+          cComponentModels::instance().find("dialor_v080") && cComponentModels::instance().find("dialor_v112") &&
+          cComponentModels::instance().find("dialor_v144") && cComponentModels::instance().find("dialor_v176") &&
+          cComponentModels::instance().find("dialor_v208") && cComponentModels::instance().find("dialor_v240"),
+          "DIALOR: 2026-12-18 8-stills models dialor_v016..v240 load (dial on top)");
     {  // B9 (JD 2026-11-11 A9 playtest): the strength must RENDER on the block, and Alt + wheel sets it.
       bool look = true;
       for (int v = 0; v <= kSetPointMax; ++v)
         for (bool on : {true, false}) {
           const DialorTopLook dl = dialorTopLook(makeState(v, v & 3, 0, on));
-          const std::string want = v <= 16 ? "v01" : v <= 48 ? "v32" : "v64";
+          const std::string want = v <= 8    ? "v016"
+                                   : v <= 16 ? "v048"
+                                   : v <= 24 ? "v080"
+                                   : v <= 32 ? "v112"
+                                   : v <= 40 ? "v144"
+                                   : v <= 48 ? "v176"
+                                   : v <= 56 ? "v208"
+                                             : "v240";  // 2026-12-18: 8-stills band table (was v01/v32/v64)
           look = look && dl.value == v && want == dl.still && dl.readoutX == 60 && dl.readoutY == 52;  // 2026-12-13 L8: v2 art box (was 68, 48; 76, 57 before 2026-12-04)
         }
       const DialorTopLook d0 = dialorTopLook(makeState(0, 0, 0, false));
-      check(look && d0.value == 0 && std::string(d0.still) == "v01",
-            "DIALOR VISUAL (C9): every dial 0..64 drives the readout with its exact value (0 included, inhibited too); still v01 (0-16) / v32 / v64");
+      check(look && d0.value == 0 && std::string(d0.still) == "v016",
+            "DIALOR VISUAL (C9): every dial 0..64 drives the readout with its exact value (0 included, inhibited too); still v016 (0-8) / v048 / v080 / v112 / v144 / v176 / v208 / v240 (57-64)");
       int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
       v2ReadoutFootprint(60, 52, x0, x1, z0, z1, kReadout3W, kReadout3H);  // 2026-12-13 L8 (CloudAtlas v2 art): was (68, 48); the two-digit (76, 57) 24 x 14 before
       check(x0 * 8 <= 60 && x1 * 8 >= 104 && z0 * 8 <= 52 && z1 * 8 >= 80,
             "DIALOR VISUAL: the readout quad covers the three-digit box (128 px x60..103, y52..79; L8 v2 art)");
       bool onTop = true;
-      for (const char* m : {"dialor_v01", "dialor_v32", "dialor_v64"}) {
+      for (const char* m : {"dialor_v01", "dialor_v32", "dialor_v64", "dialor_v016", "dialor_v048", "dialor_v080",
+                            "dialor_v112", "dialor_v144", "dialor_v176", "dialor_v208", "dialor_v240"}) {
         const foliage::Mesh* mesh = cComponentModels::instance().find(m);
         const int t = mesh ? cComponentModels::topAt(*mesh, (x0 + x1) / 2, (z0 + z1) / 2) : -1;
         onTop = onTop && t >= 0 && t < 16;
       }
-      check(onTop, "DIALOR VISUAL: the readout window sits on the model top inside the cell (all three stills)");
+      check(onTop, "DIALOR VISUAL: the readout window sits on the model top inside the cell (all eleven stills)");
 #ifdef LITHOKRAFT_MODELS_DIR
       bool maskOk = std::string(LITHOKRAFT_MODELS_DIR).size() > 0;
       for (int sz : {128, 64, 32, 16}) {
